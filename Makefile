@@ -18,7 +18,8 @@ LFLAGS := -m elf_i386 -T $(SRC)/linker.ld
 # ==== FILES
 KERNEL_ELF := $(BIN)/kernel
 ISO_FILE   := $(BIN)/OS2025.iso
-OBJS       := $(BIN)/kernel.o $(BIN)/kernel-entrypoint.o
+# + GDT: tambahkan $(BIN)/gdt.o
+OBJS       := $(BIN)/kernel.o $(BIN)/kernel-entrypoint.o $(BIN)/gdt.o
 
 # ==== PHONY
 .PHONY: build just-build run iso clean dirs
@@ -63,6 +64,10 @@ $(BIN)/kernel.o: $(SRC)/kernel.c | dirs
 
 $(BIN)/kernel-entrypoint.o: $(SRC)/kernel-entrypoint.s | dirs
 	$(AS) $(AFLAGS) $< -o $@
+
+# + GDT: compile source GDT
+$(BIN)/gdt.o: $(SRC)/cpu/gdt.c | dirs
+	$(CC) $(CFLAGS) -c $< -o $@
 
 # Pastikan semua folder ada
 dirs:
