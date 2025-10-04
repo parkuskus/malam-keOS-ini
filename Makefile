@@ -1,42 +1,74 @@
-# Compiler & linker
-ASM           = nasm
-LIN           = ld
-CC            = gcc
+# ==== TOOLCHAIN (host gcc 32-bit). Kalau pakai cross, ganti CC/LD ke i386-elf-* dan hapus -m32
+CC   := gcc
+AS   := nasm
+LD   := ld
 
-# Directory
-SOURCE_FOLDER = src
-OUTPUT_FOLDER = bin
-ISO_NAME      = OS2025
+# ==== PATHS
+SRC  := src
+BIN  := bin
+ISO  := $(BIN)/iso
+GRUB := $(ISO)/boot/grub
 
-# Flags
-WARNING_CFLAG = -Wall -Wextra -Werror
-DEBUG_CFLAG   = -fshort-wchar -g
-STRIP_CFLAG   = -nostdlib -fno-stack-protector -nostartfiles -nodefaultlibs -ffreestanding
-CFLAGS        = $(DEBUG_CFLAG) $(WARNING_CFLAG) $(STRIP_CFLAG) -m32 -c -I$(SOURCE_FOLDER)
-AFLAGS        = -f elf32 -g -F dwarf
-LFLAGS        = -T $(SOURCE_FOLDER)/linker.ld -melf_i386
+# ==== FLAGS
+CFLAGS := -m32 -ffreestanding -fshort-wchar -g -nostdlib -fno-builtin -fno-stack-protector \
+          -nostartfiles -nodefaultlibs -Wall -Wextra -Werror -Isrc
+AFLAGS := -f elf32 -g -F dwarf
+LFLAGS := -m elf_i386 -T $(SRC)/linker.ld
 
+# ==== FILES
+KERNEL_ELF := $(BIN)/kernel
+ISO_FILE   := $(BIN)/OS2025.iso
+OBJS       := $(BIN)/kernel.o $(BIN)/kernel-entrypoint.o
 
-run: all
-	@qemu-system-i386 -s -S -cdrom $(OUTPUT_FOLDER)/$(ISO_NAME).iso
-all: build
-build: iso
+# ==== PHONY
+.PHONY: build just-build run iso clean dirs
+
+# VSCode biasanya panggil "build". Ini akan build & RUN qemu.
+build: run
+
+# Build tanpa run (kalau butuh)
+just-build: iso
+	@echo "✔ Build selesai: $(ISO_FILE)"
+
+# Jalankan QEMU
+run: iso
+	qemu-system-i386 -cdrom $(ISO_FILE)
+
+# Buat ISO bootable (GRUB legacy, sesuai spek)
+iso: $(KERNEL_ELF) $(SRC)/menu.lst other/grub1 | dirs
+	cp $(BIN)/kernel        $(ISO)/boot/
+	cp other/grub1         $(GRUB)/
+	cp $(SRC)/menu.lst     $(GRUB)/
+	@if command -v genisoimage >/dev/null 2>&1; then \
+	  genisoimage -R -b boot/grub/grub1 -no-emul-boot -boot-load-size 4 \
+	    -A os -input-charset utf8 -quiet -boot-info-table \
+	    -o $(ISO_FILE) $(ISO); \
+	elif command -v mkisofs >/dev/null 2>&1; then \
+	  mkisofs -R -b boot/grub/grub1 -no-emul-boot -boot-load-size 4 \
+	    -A os -input-charset utf8 -quiet -boot-info-table \
+	    -o $(ISO_FILE) $(ISO); \
+	else \
+	  echo "ERROR: genisoimage/mkisofs tidak ditemukan"; exit 1; \
+	fi
+	@echo "✔ ISO dibuat: $(ISO_FILE)"
+
+# Link kernel ELF
+$(KERNEL_ELF): $(OBJS) | dirs
+	$(LD) $(LFLAGS) $(OBJS) -o $(KERNEL_ELF)
+	@echo "✔ Linked -> $(KERNEL_ELF)"
+
+# Compile & Assemble
+$(BIN)/kernel.o: $(SRC)/kernel.c | dirs
+	$(CC) $(CFLAGS) -c $< -o $@
+
+$(BIN)/kernel-entrypoint.o: $(SRC)/kernel-entrypoint.s | dirs
+	$(AS) $(AFLAGS) $< -o $@
+
+# Pastikan semua folder ada
+dirs:
+	@mkdir -p $(BIN) $(ISO)/boot $(GRUB)
+
+# Bersih-bersih
 clean:
-	rm -rf *.o *.iso $(OUTPUT_FOLDER)/kernel
-
-
-
-kernel:
-	@$(ASM) $(AFLAGS) $(SOURCE_FOLDER)/kernel-entrypoint.s -o $(OUTPUT_FOLDER)/kernel-entrypoint.o
-# TODO: Compile C file with CFLAGS
-	@$(LIN) $(LFLAGS) bin/*.o -o $(OUTPUT_FOLDER)/kernel
-	@echo Linking object files and generate elf32...
-	@rm -f *.o
-
-iso: kernel
-	@mkdir -p $(OUTPUT_FOLDER)/iso/boot/grub
-	@cp $(OUTPUT_FOLDER)/kernel     $(OUTPUT_FOLDER)/iso/boot/
-	@cp other/grub1                 $(OUTPUT_FOLDER)/iso/boot/grub/
-	@cp $(SOURCE_FOLDER)/menu.lst   $(OUTPUT_FOLDER)/iso/boot/grub/
-# TODO: Create ISO image
-	@rm -r $(OUTPUT_FOLDER)/iso/
+	rm -rf $(BIN)/*
+	@echo "✔ Clean"
