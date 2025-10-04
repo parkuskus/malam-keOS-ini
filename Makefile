@@ -28,7 +28,7 @@ build: run
 
 # Build tanpa run (kalau butuh)
 just-build: iso
-	@echo "✔ Build selesai: $(ISO_FILE)"
+	@echo "Build selesai: $(ISO_FILE)"
 
 # Jalankan QEMU
 run: iso
@@ -50,7 +50,7 @@ iso: $(KERNEL_ELF) $(SRC)/menu.lst other/grub1 | dirs
 	else \
 	  echo "ERROR: genisoimage/mkisofs tidak ditemukan"; exit 1; \
 	fi
-	@echo "✔ ISO dibuat: $(ISO_FILE)"
+	@echo "ISO dibuat: $(ISO_FILE)"
 
 # Link kernel ELF
 $(KERNEL_ELF): $(OBJS) | dirs
@@ -71,4 +71,4 @@ dirs:
 # Bersih-bersih
 clean:
 	rm -rf $(BIN)/*
-	@echo "✔ Clean"
+	@echo "Clean"
