@@ -24,7 +24,10 @@ OBJS := \
 	$(BIN)/kernel-entrypoint.o \
 	$(BIN)/cpu/gdt.o \
 	$(BIN)/cpu/portio.o \
-	$(BIN)/text/framebuffer.o
+	$(BIN)/text/framebuffer.o \
+	$(BIN)/idt.o \
+	$(BIN)/interrupt.o \
+	$(BIN)/intsetup.o
 
 # ==== PHONY
 .PHONY: build just-build run iso clean dirs
@@ -79,6 +82,15 @@ $(BIN)/cpu/portio.o: $(SRC)/cpu/portio.c | dirs
 
 $(BIN)/text/framebuffer.o: $(SRC)/text/framebuffer.c | dirs
 	$(CC) $(CFLAGS) -c $< -o $@
+
+$(BIN)/idt.o: $(SRC)/idt.c | dirs
+	$(CC) $(CFLAGS) -c $< -o $@
+
+$(BIN)/interrupt.o: $(SRC)/interrupt.c | dirs
+	$(CC) $(CFLAGS) -c $< -o $@
+
+$(BIN)/intsetup.o: $(SRC)/intsetup.s | dirs
+	$(AS) $(AFLAGS) $< -o $@
 
 # Pastikan semua folder ada
 dirs:
