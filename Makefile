@@ -18,8 +18,19 @@ LFLAGS := -m elf_i386 -T $(SRC)/linker.ld
 # ==== FILES
 KERNEL_ELF := $(BIN)/kernel
 ISO_FILE   := $(BIN)/OS2025.iso
+
 # + GDT: tambahkan $(BIN)/gdt.o
-OBJS       := $(BIN)/kernel.o $(BIN)/kernel-entrypoint.o $(BIN)/gdt.o
+# + KEYBOARD: tambahkan $(BIN)/keyboard.o
+OBJS := \
+	$(BIN)/kernel.o \
+	$(BIN)/kernel-entrypoint.o \
+	$(BIN)/cpu/gdt.o \
+	$(BIN)/cpu/portio.o \
+	$(BIN)/text/framebuffer.o \
+	$(BIN)/idt.o \
+	$(BIN)/interrupt.o \
+	$(BIN)/intsetup.o \
+	$(BIN)/keyboard.o
 
 # ==== PHONY
 .PHONY: build just-build run iso clean dirs
@@ -66,12 +77,35 @@ $(BIN)/kernel-entrypoint.o: $(SRC)/kernel-entrypoint.s | dirs
 	$(AS) $(AFLAGS) $< -o $@
 
 # + GDT: compile source GDT
-$(BIN)/gdt.o: $(SRC)/cpu/gdt.c | dirs
+$(BIN)/cpu/gdt.o: $(SRC)/cpu/gdt.c | dirs
+	$(CC) $(CFLAGS) -c $< -o $@
+
+$(BIN)/cpu/portio.o: $(SRC)/cpu/portio.c | dirs
+	$(CC) $(CFLAGS) -c $< -o $@
+
+$(BIN)/text/framebuffer.o: $(SRC)/text/framebuffer.c | dirs
+	$(CC) $(CFLAGS) -c $< -o $@
+
+$(BIN)/idt.o: $(SRC)/idt.c | dirs
+	$(CC) $(CFLAGS) -c $< -o $@
+
+$(BIN)/interrupt.o: $(SRC)/interrupt.c | dirs
+	$(CC) $(CFLAGS) -c $< -o $@
+
+$(BIN)/intsetup.o: $(SRC)/intsetup.s | dirs
+	$(AS) $(AFLAGS) $< -o $@
+
+# + KEYBOARD: compile driver keyboard
+$(BIN)/keyboard.o: $(SRC)/keyboard.c | dirs
 	$(CC) $(CFLAGS) -c $< -o $@
 
 # Pastikan semua folder ada
 dirs:
-	@mkdir -p $(BIN) $(ISO)/boot $(GRUB)
+	@mkdir -p $(BIN) \
+	         $(BIN)/cpu \
+	         $(BIN)/text \
+	         $(ISO)/boot \
+	         $(GRUB)
 
 # Bersih-bersih
 clean:
