@@ -9,11 +9,7 @@
  */
 
 void out(uint16_t port, uint8_t data) {
-    __asm__(
-        "outb %0, %1"
-        : // <Empty output operand>
-        : "a"(data), "Nd"(port)
-    );
+    __asm__ volatile ("outb %0, %1" : : "a"(data), "Nd"(port));
 }
 
 uint8_t in(uint16_t port) {
