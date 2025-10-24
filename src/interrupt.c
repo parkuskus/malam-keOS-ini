@@ -3,8 +3,9 @@
 #include <stddef.h>
 #include "header/interrupt.h"
 #include "header/cpu/portio.h"
+#include "header/keyboard.h"
 
-
+/* ==== PIC utils ==== */
 void io_wait(void) {
     out(0x80, 0);
 }
@@ -16,47 +17,54 @@ void pic_ack(uint8_t irq) {
 
 void pic_remap(void) {
     // Starts the initialization sequence in cascade mode
-    out(PIC1_COMMAND, ICW1_INIT | ICW1_ICW4); 
+    out(PIC1_COMMAND, ICW1_INIT | ICW1_ICW4);
     io_wait();
     out(PIC2_COMMAND, ICW1_INIT | ICW1_ICW4);
     io_wait();
-    out(PIC1_DATA, PIC1_OFFSET); // ICW2: Master PIC vector offset
+
+    // ICW2: vector offsets
+    out(PIC1_DATA, PIC1_OFFSET);
     io_wait();
-    out(PIC2_DATA, PIC2_OFFSET); // ICW2: Slave PIC vector offset
-    io_wait();
-    out(PIC1_DATA, 0b0100); // ICW3: tell Master PIC, slave PIC at IRQ2 (0000 0100)
-    io_wait();
-    out(PIC2_DATA, 0b0010); // ICW3: tell Slave PIC its cascade identity (0000 0010)
+    out(PIC2_DATA, PIC2_OFFSET);
     io_wait();
 
+    // ICW3: wiring (slave on IRQ2)
+    out(PIC1_DATA, 0b0100); // Master: bit2=1 -> slave on IRQ2
+    io_wait();
+    out(PIC2_DATA, 0b0010); // Slave: identity = 2
+    io_wait();
+
+    // ICW4: 8086 mode
     out(PIC1_DATA, ICW4_8086);
     io_wait();
     out(PIC2_DATA, ICW4_8086);
     io_wait();
 
-    // Disable all interrupts
+    // Mask all IRQs (enable selectively later)
     out(PIC1_DATA, PIC_DISABLE_ALL_MASK);
     out(PIC2_DATA, PIC_DISABLE_ALL_MASK);
 }
 
+/* ==== Main interrupt dispatcher (called from ASM stubs) ==== */
 void main_interrupt_handler(struct InterruptFrame frame) {
     uint32_t vec = frame.int_number;
 
     switch (vec) {
-        case PIC1_OFFSET + IRQ_TIMER: // usually 0x20
+        case PIC1_OFFSET + IRQ_TIMER:         // usually 0x20
             pic_ack(IRQ_TIMER);
-            // handle timer (tick, scheduler, etc.)
+            // TODO: timer handling (ticks/scheduler) kalau diperlukan
             break;
 
-        case PIC1_OFFSET + IRQ_KEYBOARD: // usually 0x21
-            pic_ack(IRQ_KEYBOARD);
-            // read scancode: uint8_t sc = inb(0x60);
+        case PIC1_OFFSET + IRQ_KEYBOARD:      // usually 0x21
+            /* Jangan ACK di sini — keyboard_isr() akan baca scancode & ACK PIC */
+            keyboard_isr();
             break;
 
         default:
-            /* acknowledge if vector came from PICs */
+            /* Acknowledge kalau vektor berasal dari PIC (master/slave) */
             if (vec >= PIC1_OFFSET && vec < PIC2_OFFSET + 8) {
-                uint8_t irq_no = (vec >= PIC2_OFFSET) ? (vec - PIC2_OFFSET + 8) : (vec - PIC1_OFFSET);
+                uint8_t irq_no = (vec >= PIC2_OFFSET) ? (uint8_t)(vec - PIC2_OFFSET + 8)
+                                                     : (uint8_t)(vec - PIC1_OFFSET);
                 pic_ack(irq_no);
             }
             break;
