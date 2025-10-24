@@ -28,7 +28,7 @@ void kernel_setup(void) {
     framebuffer_set_cursor(row, col);
 
     /* (Opsional) tulis banner kecil */
-    const char *msg = "Keyboard ready. Type something...\n";
+    const char *msg = "now-playing: malam_keOS_ini\n athilla ganteng\n";
     for (const char *p = msg; *p; ++p) {
         framebuffer_write(row, col, *p, 0x0F, 0x00);
         if (*p == '\n') { row++; col = 0; }
