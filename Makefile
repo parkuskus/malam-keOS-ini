@@ -18,9 +18,9 @@ LFLAGS := -m elf_i386 -T $(SRC)/linker.ld
 # ==== FILES
 KERNEL_ELF := $(BIN)/kernel
 ISO_FILE   := $(BIN)/OS2025.iso
-DISK_IMG   := $(BIN)/disk.img
 
-# ==== OBJECTS
+# + GDT: tambahkan $(BIN)/gdt.o
+# + KEYBOARD: tambahkan $(BIN)/keyboard.o
 OBJS := \
 	$(BIN)/kernel.o \
 	$(BIN)/kernel-entrypoint.o \
@@ -30,11 +30,10 @@ OBJS := \
 	$(BIN)/idt.o \
 	$(BIN)/interrupt.o \
 	$(BIN)/intsetup.o \
-	$(BIN)/keyboard.o \
-	$(BIN)/driver/disk.o
+	$(BIN)/keyboard.o
 
 # ==== PHONY
-.PHONY: build just-build run iso clean dirs disk
+.PHONY: build just-build run iso clean dirs
 
 # VSCode biasanya panggil "build". Ini akan build & RUN qemu.
 build: run
@@ -43,10 +42,9 @@ build: run
 just-build: iso
 	@echo "Build selesai: $(ISO_FILE)"
 
-# Jalankan QEMU (CD-ROM untuk boot, plus HDD untuk driver ATA PIO)
-run: iso disk
-	qemu-system-i386 -cdrom $(ISO_FILE) \
-	 -drive file=$(DISK_IMG),format=raw,if=ide,index=0,media=disk
+# Jalankan QEMU
+run: iso
+	qemu-system-i386 -cdrom $(ISO_FILE)
 
 # Buat ISO bootable (GRUB legacy, sesuai spek)
 iso: $(KERNEL_ELF) $(SRC)/menu.lst other/grub1 | dirs
@@ -78,6 +76,7 @@ $(BIN)/kernel.o: $(SRC)/kernel.c | dirs
 $(BIN)/kernel-entrypoint.o: $(SRC)/kernel-entrypoint.s | dirs
 	$(AS) $(AFLAGS) $< -o $@
 
+# + GDT: compile source GDT
 $(BIN)/cpu/gdt.o: $(SRC)/cpu/gdt.c | dirs
 	$(CC) $(CFLAGS) -c $< -o $@
 
@@ -96,10 +95,8 @@ $(BIN)/interrupt.o: $(SRC)/interrupt.c | dirs
 $(BIN)/intsetup.o: $(SRC)/intsetup.s | dirs
 	$(AS) $(AFLAGS) $< -o $@
 
+# + KEYBOARD: compile driver keyboard
 $(BIN)/keyboard.o: $(SRC)/keyboard.c | dirs
-	$(CC) $(CFLAGS) -c $< -o $@
-
-$(BIN)/driver/disk.o: $(SRC)/driver/disk.c | dirs
 	$(CC) $(CFLAGS) -c $< -o $@
 
 # Pastikan semua folder ada
@@ -107,24 +104,8 @@ dirs:
 	@mkdir -p $(BIN) \
 	         $(BIN)/cpu \
 	         $(BIN)/text \
-	         $(BIN)/driver \
 	         $(ISO)/boot \
 	         $(GRUB)
-
-# Buat disk image 16 MiB kalau belum ada (untuk test driver disk)
-disk: $(DISK_IMG)
-
-$(DISK_IMG):
-	@if [ ! -f $(DISK_IMG) ]; then \
-	  echo "Membuat $(DISK_IMG) (16 MiB)"; \
-	  if command -v dd >/dev/null 2>&1; then \
-	    dd if=/dev/zero of=$(DISK_IMG) bs=1M count=16 >/dev/null 2>&1; \
-	  elif command -v fsutil >/dev/null 2>&1; then \
-	    fsutil file createnew $(DISK_IMG) 16777216 >/dev/null 2>&1; \
-	  else \
-	    echo "WARNING: dd/fsutil tidak ditemukan. Buat manual: dd if=/dev/zero of=$(DISK_IMG) bs=1M count=16"; \
-	  fi; \
-	fi
 
 # Bersih-bersih
 clean:
