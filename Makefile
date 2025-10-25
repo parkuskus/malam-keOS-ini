@@ -1,106 +1,95 @@
-# ==== TOOLCHAIN (host gcc 32-bit). Kalau pakai cross, ganti CC/LD ke i386-elf-* dan hapus -m32
-CC   := gcc
-AS   := nasm
-LD   := ld
+# Compiler & linker for Apple Silicon
+ASM = nasm
+LIN = ld.lld
+CC = clang
+ISO = mkisofs
 
-# ==== PATHS
-SRC  := src
-BIN  := bin
-ISO  := $(BIN)/iso
-GRUB := $(ISO)/boot/grub
+# Directory
+SOURCE_FOLDER = src
+OUTPUT_FOLDER = bin
+KIT_FOLDER = .kit
+ISO_NAME = OS2025
 
-# ==== FLAGS
-CFLAGS := -m32 -ffreestanding -fshort-wchar -g -nostdlib -fno-builtin -fno-stack-protector \
-          -nostartfiles -nodefaultlibs -Wall -Wextra -Werror -Isrc
-AFLAGS := -f elf32 -g -F dwarf
-LFLAGS := -m elf_i386 -T $(SRC)/linker.ld
+# Flags
+WARNING_CFLAG = -Wall -Wextra -Werror
+DEBUG_CFLAG = -fshort-wchar -g
+STRIP_CFLAG = -nostdlib -fno-stack-protector -nodefaultlibs -ffreestanding -mno-sse -mno-avx
+TARGET_CFLAG = --target=i386-elf -m32
+CFLAGS = $(DEBUG_CFLAG) $(WARNING_CFLAG) $(STRIP_CFLAG) $(TARGET_CFLAG) -c -I$(SOURCE_FOLDER)
+AFLAGS = -f elf32 -g -F dwarf
+LFLAGS = -T $(SOURCE_FOLDER)/linker.ld --oformat elf32-i386
 
-# ==== FILES
-KERNEL_ELF := $(BIN)/kernel
-ISO_FILE   := $(BIN)/OS2025.iso
-# + GDT: tambahkan $(BIN)/gdt.o
-OBJS := \
-	$(BIN)/kernel.o \
-	$(BIN)/kernel-entrypoint.o \
-	$(BIN)/cpu/gdt.o \
-	$(BIN)/cpu/portio.o \
-	$(BIN)/text/framebuffer.o \
-	$(BIN)/idt.o \
-	$(BIN)/interrupt.o \
-	$(BIN)/intsetup.o
 
-# ==== PHONY
-.PHONY: build just-build run iso clean dirs
+# Auto-detect all C files in src and its subdirectories
+C_SOURCES = $(shell find $(SOURCE_FOLDER) -name '*.c')
+C_OBJECTS = $(patsubst $(SOURCE_FOLDER)/%.c, $(OUTPUT_FOLDER)/%.o, $(C_SOURCES))
 
-# VSCode biasanya panggil "build". Ini akan build & RUN qemu.
-build: run
+# Auto-detect all C files in .kit folder
+# KIT_C_SOURCES = $(shell find $(KIT_FOLDER) -name '*.c' 2>/dev/null)
+# KIT_C_OBJECTS = $(patsubst $(KIT_FOLDER)/%.c, $(OUTPUT_FOLDER)/kit_%.o, $(KIT_C_SOURCES))
 
-# Build tanpa run (kalau butuh)
-just-build: iso
-	@echo "Build selesai: $(ISO_FILE)"
+# Assembly files from src folder (both .s and .S extensions)
+ASM_SOURCES = $(shell find $(SOURCE_FOLDER) -name '*.s' -o -name '*.S' 2>/dev/null)
+ASM_OBJECTS = $(patsubst $(SOURCE_FOLDER)/%.s, $(OUTPUT_FOLDER)/%.o, $(patsubst $(SOURCE_FOLDER)/%.S, $(OUTPUT_FOLDER)/%.o, $(ASM_SOURCES)))
 
-# Jalankan QEMU
-run: iso
-	qemu-system-i386 -cdrom $(ISO_FILE)
+# All objects
+ALL_OBJECTS = $(ASM_OBJECTS) $(C_OBJECTS)
 
-# Buat ISO bootable (GRUB legacy, sesuai spek)
-iso: $(KERNEL_ELF) $(SRC)/menu.lst other/grub1 | dirs
-	cp $(BIN)/kernel        $(ISO)/boot/
-	cp other/grub1         $(GRUB)/
-	cp $(SRC)/menu.lst     $(GRUB)/
-	@if command -v genisoimage >/dev/null 2>&1; then \
-	  genisoimage -R -b boot/grub/grub1 -no-emul-boot -boot-load-size 4 \
-	    -A os -input-charset utf8 -quiet -boot-info-table \
-	    -o $(ISO_FILE) $(ISO); \
-	elif command -v mkisofs >/dev/null 2>&1; then \
-	  mkisofs -R -b boot/grub/grub1 -no-emul-boot -boot-load-size 4 \
-	    -A os -input-charset utf8 -quiet -boot-info-table \
-	    -o $(ISO_FILE) $(ISO); \
-	else \
-	  echo "ERROR: genisoimage/mkisofs tidak ditemukan"; exit 1; \
-	fi
-	@echo "ISO dibuat: $(ISO_FILE)"
+.PHONY: all build clean run iso kernel
 
-# Link kernel ELF
-$(KERNEL_ELF): $(OBJS) | dirs
-	$(LD) $(LFLAGS) $(OBJS) -o $(KERNEL_ELF)
-	@echo "✔ Linked -> $(KERNEL_ELF)"
+run: all
+	@qemu-system-i386 -cdrom $(OUTPUT_FOLDER)/$(ISO_NAME).iso
 
-# Compile & Assemble
-$(BIN)/kernel.o: $(SRC)/kernel.c | dirs
-	$(CC) $(CFLAGS) -c $< -o $@
+all: build
 
-$(BIN)/kernel-entrypoint.o: $(SRC)/kernel-entrypoint.s | dirs
-	$(AS) $(AFLAGS) $< -o $@
+build: iso
 
-# + GDT: compile source GDT
-$(BIN)/cpu/gdt.o: $(SRC)/cpu/gdt.c | dirs
-	$(CC) $(CFLAGS) -c $< -o $@
-
-$(BIN)/cpu/portio.o: $(SRC)/cpu/portio.c | dirs
-	$(CC) $(CFLAGS) -c $< -o $@	
-
-$(BIN)/text/framebuffer.o: $(SRC)/text/framebuffer.c | dirs
-	$(CC) $(CFLAGS) -c $< -o $@
-
-$(BIN)/idt.o: $(SRC)/idt.c | dirs
-	$(CC) $(CFLAGS) -c $< -o $@
-
-$(BIN)/interrupt.o: $(SRC)/interrupt.c | dirs
-	$(CC) $(CFLAGS) -c $< -o $@
-
-$(BIN)/intsetup.o: $(SRC)/intsetup.s | dirs
-	$(AS) $(AFLAGS) $< -o $@
-
-# Pastikan semua folder ada
-dirs:
-	@mkdir -p $(BIN) \
-	         $(BIN)/cpu \
-	         $(BIN)/text \
-	         $(ISO)/boot \
-	         $(GRUB)
-
-# Bersih-bersih
 clean:
-	rm -rf $(BIN)/*
-	@echo "Clean"
+	rm -rf $(OUTPUT_FOLDER)/*.o $(OUTPUT_FOLDER)/*.iso $(OUTPUT_FOLDER)/kernel
+	find $(OUTPUT_FOLDER) -name '*.o' -delete 2>/dev/null || true
+
+# Create necessary directories
+$(OUTPUT_FOLDER):
+	@mkdir -p $(OUTPUT_FOLDER)
+
+# Compile assembly files
+$(OUTPUT_FOLDER)/%.o: $(SOURCE_FOLDER)/%.s | $(OUTPUT_FOLDER)
+	@mkdir -p $(dir $@)
+	@echo "Assembling $<..."
+	@$(ASM) $(AFLAGS) $< -o $@
+
+# Compile C files from src
+$(OUTPUT_FOLDER)/%.o: $(SOURCE_FOLDER)/%.c | $(OUTPUT_FOLDER)
+	@mkdir -p $(dir $@)
+	@echo "Compiling $<..."
+	@$(CC) $(CFLAGS) $< -o $@
+
+# Compile C files from .kit folder
+$(OUTPUT_FOLDER)/kit_%.o: $(KIT_FOLDER)/%.c | $(OUTPUT_FOLDER)
+	@mkdir -p $(dir $@)
+	@echo "Compiling $<..."
+	@$(CC) $(CFLAGS) $< -o $@
+
+kernel: $(ALL_OBJECTS)
+	@echo "Linking object files and generating elf32..."
+	@$(LIN) $(LFLAGS) $(ALL_OBJECTS) -o $(OUTPUT_FOLDER)/kernel
+	@echo "Kernel built successfully!"
+
+iso: kernel
+	@echo "Creating ISO image..."
+	@mkdir -p $(OUTPUT_FOLDER)/iso/boot/grub
+	@cp $(OUTPUT_FOLDER)/kernel $(OUTPUT_FOLDER)/iso/boot/
+	@cp other/grub1 $(OUTPUT_FOLDER)/iso/boot/grub/
+	@cp $(SOURCE_FOLDER)/menu.lst $(OUTPUT_FOLDER)/iso/boot/grub/
+	@$(ISO) -R \
+		-b boot/grub/grub1 \
+		-no-emul-boot \
+		-boot-load-size 4 \
+		-A os \
+		-input-charset utf8 \
+		-quiet \
+		-boot-info-table \
+		-o $(OUTPUT_FOLDER)/$(ISO_NAME).iso \
+		$(OUTPUT_FOLDER)/iso
+	@rm -r $(OUTPUT_FOLDER)/iso/
+	@echo "ISO image created: $(OUTPUT_FOLDER)/$(ISO_NAME).iso"
