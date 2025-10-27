@@ -17,8 +17,8 @@ LFLAGS := -m elf_i386 -T $(SRC)/linker.ld
 
 # ==== FILES
 KERNEL_ELF := $(BIN)/kernel
-ISO_FILE := $(BIN)/OS2025.iso
-DISK_IMG := $(BIN)/disk.img   # <== HDD image untuk test driver disk
+ISO_FILE   := $(BIN)/OS2025.iso
+DISK_IMG   := $(BIN)/disk.img  # HDD image untuk test driver disk
 
 # ==== OBJECTS
 OBJS := \
@@ -31,7 +31,8 @@ OBJS := \
 	$(BIN)/interrupt.o \
 	$(BIN)/intsetup.o \
 	$(BIN)/keyboard.o \
-	$(BIN)/driver/disk.o      # <== tambahkan disk driver
+	$(BIN)/driver/disk.o \
+	$(BIN)/filesystem/ext2.o
 
 # ==== PHONY
 .PHONY: build just-build run iso clean dirs disk
@@ -47,12 +48,11 @@ just-build: iso
 run: iso disk
 	qemu-system-i386 -cdrom $(ISO_FILE) -drive file=$(strip $(DISK_IMG)),format=raw,if=ide,media=disk
 
-
 # Buat ISO bootable (GRUB legacy, sesuai spek)
 iso: $(KERNEL_ELF) $(SRC)/menu.lst other/grub1 | dirs
-	cp $(BIN)/kernel        $(ISO)/boot/
-	cp other/grub1         $(GRUB)/
-	cp $(SRC)/menu.lst     $(GRUB)/
+	cp $(BIN)/kernel    $(ISO)/boot/
+	cp other/grub1     $(GRUB)/
+	cp $(SRC)/menu.lst $(GRUB)/
 	@if command -v genisoimage >/dev/null 2>&1; then \
 	  genisoimage -R -b boot/grub/grub1 -no-emul-boot -boot-load-size 4 \
 	    -A os -input-charset utf8 -quiet -boot-info-table \
@@ -71,7 +71,7 @@ $(KERNEL_ELF): $(OBJS) | dirs
 	$(LD) $(LFLAGS) $(OBJS) -o $(KERNEL_ELF)
 	@echo "✔ Linked -> $(KERNEL_ELF)"
 
-# Compile & Assemble
+# ==== Compile & Assemble
 $(BIN)/kernel.o: $(SRC)/kernel.c | dirs
 	$(CC) $(CFLAGS) -c $< -o $@
 
@@ -103,12 +103,18 @@ $(BIN)/keyboard.o: $(SRC)/keyboard.c | dirs
 $(BIN)/driver/disk.o: $(SRC)/driver/disk.c | dirs
 	$(CC) $(CFLAGS) -c $< -o $@
 
+# === Filesystem (relax warning hanya untuk file ini)
+$(BIN)/filesystem/ext2.o: CFLAGS += -Wno-unused-function -Wno-unused-parameter -Wno-error=unused-function -Wno-error=unused-parameter
+$(BIN)/filesystem/ext2.o: $(SRC)/filesystem/ext2.c | dirs
+	$(CC) $(CFLAGS) -c $< -o $@
+
 # Pastikan semua folder ada
 dirs:
 	@mkdir -p $(BIN) \
 	         $(BIN)/cpu \
 	         $(BIN)/text \
 	         $(BIN)/driver \
+	         $(BIN)/filesystem \
 	         $(ISO)/boot \
 	         $(GRUB)
 
@@ -131,3 +137,4 @@ $(DISK_IMG):
 clean:
 	rm -rf $(BIN)/*
 	@echo "Clean"
+	
