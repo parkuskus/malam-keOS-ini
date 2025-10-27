@@ -117,29 +117,29 @@ static bool store_inode(uint32_t ino, const struct Ext2Inode *in) {
 /* =========================================================
  *  Block / Inode allocator (multi-bitmap)
  * ========================================================= */
-static bool alloc_block(uint32_t *out_lba) {
-    /* First-fit: scan dari first_data_block sampai total_blocks-1 */
-    for (uint32_t b = g_sb.first_data_block; b < g_sb.total_blocks; b++) {
-        uint32_t seg      = b / 4096u;
-        uint32_t localbit = b % 4096u;
+static bool alloc_block(uint32_t *out_lba){
+    uint32_t last_seg = ~0u;
+    uint8_t  bm[FS_BLOCK_SIZE];
 
-        uint8_t bm[FS_BLOCK_SIZE];
-        if (!bbm_load_seg(seg, bm)) return false;
-
-        if (!bitop_test(bm, localbit)) {
-            bitop_setclr(bm, localbit, true);
+    for (uint32_t b=g_sb.first_data_block; b<g_sb.total_blocks; b++){
+        uint32_t seg = b / 4096u, bit = b % 4096u;
+        if (seg != last_seg) {
+            if (!bbm_load_seg(seg, bm)) return false;
+            last_seg = seg;
+        }
+        if (!bitop_test(bm, bit)) {
+            bitop_setclr(bm, bit, true);
             if (!bbm_save_seg(seg, bm)) return false;
-
             if (g_sb.free_blocks) g_sb.free_blocks--;
             if (!save_super()) return false;
-
             zero_block(b);
             *out_lba = b;
             return true;
         }
     }
-    return false; /* full */
+    return false;
 }
+
 
 static bool free_block(uint32_t lba) {
     if (lba < g_sb.first_data_block || lba >= g_sb.total_blocks) return false;
@@ -505,6 +505,8 @@ bool ext2_format(uint32_t total_blocks, uint32_t total_inodes) {
         root.direct[0]   = g_sb.first_data_block;
         if (!store_inode(FS_ROOT_INO, &root)) return false;
 
+        zero_block(root.direct[0]);
+        
         struct Ext2DirEntry ents[ENTRIES_PER_BLOCK];
         memset_local(ents, 0, sizeof ents);
         ents[0].inode     = FS_ROOT_INO;
@@ -773,13 +775,18 @@ static int parent_is_dir(uint32_t ino) {
     return (p.mode & EXT2_S_IFDIR) ? 1 : 0;
 }
 static int build_abs_path(char *out, uint32_t outsz, uint32_t parent_ino, const char *name, uint8_t name_len) {
-    if (outsz < 2 + 1 + name_len + 1) return 0;
-    if (parent_ino != FS_ROOT_INO) return 0;  /* minimal: hanya parent=root */
+    // Need: "/" + name + '\0'  => 1 + name_len + 1
+    uint32_t need = 1u + (uint32_t)name_len + 1u;
+    if (outsz < need) return 0;
+
+    if (parent_ino != FS_ROOT_INO) return 0;  // minimal version: only root as parent
+
     out[0] = '/';
-    for (uint8_t i=0;i<name_len;i++) out[1+i] = name[i];
-    out[1+name_len] = 0;
+    for (uint8_t i = 0; i < name_len; i++) out[1 + i] = name[i];
+    out[1 + name_len] = 0;
     return 1;
 }
+
 
 /* READ (file) */
 int32_t read(struct EXT2DriverRequest *req) {

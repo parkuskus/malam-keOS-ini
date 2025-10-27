@@ -25,7 +25,6 @@ void initialize_idt(void) {
     _idt_idtr.address = &interrupt_descriptor_table;
 
     __asm__ volatile("lidt %0" : : "m"(_idt_idtr));
-    __asm__ volatile("sti");
 }
 
 void set_interrupt_gate(

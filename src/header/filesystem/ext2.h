@@ -16,6 +16,7 @@
 #define EXT2_FT_DIR 2
 
 /* ===== On-disk Superblock @ LBA 1 (ukuran 512B) ===== */
+// ext2.h
 struct __attribute__((packed)) Ext2Superblock {
     uint16_t magic;
     uint16_t version;
@@ -32,8 +33,9 @@ struct __attribute__((packed)) Ext2Superblock {
     uint32_t inodes_per_group;
     uint8_t  uuid[16];
     uint8_t  volume_name[16];
-    uint8_t  reserved[FS_BLOCK_SIZE - 2 - 2 - (4*10) - 16 - 16];
+    uint8_t  reserved[FS_BLOCK_SIZE - 2 - 2 - (4*11) - 16 - 16]; // << 11!
 };
+
 
 /* ===== Inode (on-disk) ===== */
 #define EXT2_S_IFDIR  0x4000
