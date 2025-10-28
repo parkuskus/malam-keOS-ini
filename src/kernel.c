@@ -30,7 +30,7 @@ static void fs_run_full_suite(uint8_t *row, uint8_t *col) {
     struct EXT2DriverRequest rq;
     int32_t rc;
 
-    fb_puts(row,col,"[suite] START\n",0x0B);
+    fb_puts(row,col,"[suite] START (about to test...)\n",0x0B);
 
     // 1) mkdir /docs (OK pertama, EEXIST run berikutnya)
     rq = (struct EXT2DriverRequest){0};
@@ -84,16 +84,33 @@ static void fs_run_full_suite(uint8_t *row, uint8_t *col) {
     fb_puts(row,col, (rc==0) ? "readdir / -> OK\n" : "readdir / -> FAIL\n", (rc==0)?0x0A:0x0C);
 
     // 7) delete folder non-empty => 2
+    fb_puts(row,col,"[7a] recreate /docs...\n",0x0E);
+    // buat /docs dulu (kalau belum ada dari step 1)
+    rq = (struct EXT2DriverRequest){0};
+    rq.parent_inode=2; rq.name="docs"; rq.name_len=4; rq.is_directory=true;
+    write(&rq); // buat /docs lagi jika sudah dihapus
+    
+    fb_puts(row,col,"[7b] create /docs/a.txt...\n",0x0E);
     // buat isi /docs
-    ext2_create_file("/docs/a.txt");
-    ext2_write_file("/docs/a.txt", "isi", 3, 0);
+    bool created = ext2_create_file("/docs/a.txt");
+    fb_puts(row,col, created ? "[7c] created OK\n" : "[7c] create FAILED\n", created?0x0A:0x0C);
+    
+    if (created) {
+        fb_puts(row,col,"[7d] write to a.txt...\n",0x0E);
+        bool written = ext2_write_file("/docs/a.txt", "isi", 3, 0);
+        fb_puts(row,col, written ? "[7e] write OK\n" : "[7e] write FAILED\n", written?0x0A:0x0C);
+    }
+    
+    fb_puts(row,col,"[7f] delete /docs (should fail)...\n",0x0E);
     rq = (struct EXT2DriverRequest){0};
     rq.parent_inode=2; rq.name="docs"; rq.name_len=4;
     rc = delete(&rq);
     fb_puts(row,col, (rc==2) ? "delete /docs (non-empty) -> 2 (OK)\n" : "delete /docs (non-empty) -> FAIL\n", (rc==2)?0x0A:0x0C);
 
     // 8) kosongkan lalu delete => 0
-    ext2_delete("/docs/a.txt");
+    if (ext2_delete("/docs/a.txt")) {
+        fb_puts(row,col, "delete /docs/a.txt -> OK\n", 0x0A);
+    }
     rq = (struct EXT2DriverRequest){0};
     rq.parent_inode=2; rq.name="docs"; rq.name_len=4;
     rc = delete(&rq);
@@ -120,13 +137,13 @@ void kernel_setup(void) {
     // 2) Layar
     framebuffer_clear();
     uint8_t row = 0, col = 0;
-    fb_puts(&row, &col, "malam_keOS_ini — kernel online\n", 0x0F);
+    fb_puts(&row, &col, "malam_keOS_ini - kernel online\n", 0x0F);
 
     // 3) Keyboard (unmask IRQ1)
     keyboard_init();
     __asm__ volatile ("sti");
     fb_puts(&row, &col, "[kbd] init OK\n", 0x0A);
-
+    
     // 4) Enable interrupts (baru setelah IDT & kbd siap)
     __asm__ volatile ("sti");
 
