@@ -61,6 +61,7 @@ struct __attribute__((packed)) Ext2DirEntry {
     uint8_t  name_len;                   /* <=32 */
     uint8_t  file_type;                  /* EXT2_FT_REG / EXT2_FT_DIR */
     char     name[FS_MAX_FILENAME];
+    char     padding[24];                /* Padding to make 64 bytes total */
 };
 
 /* ===== API 2.5: Initializer ===== */

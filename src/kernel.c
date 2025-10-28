@@ -25,25 +25,21 @@ static void fb_puts(uint8_t *r, uint8_t *c, const char *s, uint8_t attr) {
     framebuffer_set_cursor(*r, *c);
 }
 
-// === UJI SPEK 2.6: jalankan 9 skenario & print RC ===
 // ===== helper: cari inode anak bernama `name` di dalam direktori `parent_ino`
 static bool find_child_inode(uint32_t parent_ino, const char *name, uint8_t name_len, uint32_t *out_ino) {
-    // baca seluruh isi direktori parent
-    struct Ext2DirEntry buf[128]; // harus cukup untuk root /x dsb
+    struct Ext2DirEntry buf[128];
     struct EXT2DriverRequest rq = {0};
-    rq.parent_inode = parent_ino;     // direktori yg mau dibaca
+    rq.parent_inode = parent_ino;
     rq.buf = buf;
     rq.buffer_size = sizeof(buf);
-    // NOTE: untuk baca "parent" langsung (bukan child), biarkan name_len = 0
+
     int32_t rc = read_directory(&rq);
     if (rc != 0) return false;
 
-    // cari entri bernama `name`
-    for (size_t i=0; i < sizeof(buf)/sizeof(buf[0]); i++) {
+    for (uint32_t i=0; i< (sizeof(buf)/sizeof(buf[0])); i++) {
         if (buf[i].inode == 0) continue;
-        // bandingkan nama fixed-size (pastikan panjang cocok)
-        bool same = true;
         if (buf[i].name_len != name_len) continue;
+        bool same = true;
         for (uint8_t k=0; k<name_len; k++) {
             if (buf[i].name[k] != name[k]) { same = false; break; }
         }
@@ -52,12 +48,12 @@ static bool find_child_inode(uint32_t parent_ino, const char *name, uint8_t name
     return false;
 }
 
-// === UJI SPEK 2.6 yang benar (gunakan basename + parent_inode tepat)
+// === UJI SPEK 2.6 (9 skenario) ===
 static void fs_spec_checks(uint8_t *row, uint8_t *col) {
     struct EXT2DriverRequest rq; int32_t rc;
     fb_puts(row,col,"[spec] begin 2.6 checks\n",0x0B);
 
-    // 1) mkdir /x  -> 0 | 1
+    // 1) mkdir /x -> 0 | 1
     fb_puts(row,col,"[1start]\n",0x0E);
     rq=(struct EXT2DriverRequest){.parent_inode=2,.name="x",.name_len=1,.is_directory=true};
     rc = write(&rq);
@@ -65,7 +61,29 @@ static void fs_spec_checks(uint8_t *row, uint8_t *col) {
     fb_puts(row,col, (rc==0||rc==1) ? "[1] mkdir /x -> OK (0|1)\n" : "[1] mkdir /x -> FAIL\n",
             (rc==0||rc==1)?0x0A:0x0C);
 
-    // --- RESOLVE inode(/x) ---
+    // --- DEBUG: dump isi root setelah mkdir /x ---
+    {
+        struct Ext2DirEntry d[16]={0};
+        struct EXT2DriverRequest drq={0};
+        drq.parent_inode=2; drq.buf=d; drq.buffer_size=sizeof d;
+        int32_t drc = read_directory(&drq);
+        fb_puts(row,col, drc==0?"[dbg] / entries: ":"[dbg] readdir fail\n", 0x0E);
+        if (drc==0){
+            for(int i=0;i<16;i++){
+                if(!d[i].inode) continue;
+                char nm[FS_MAX_FILENAME+1];
+                for(int k=0;k<d[i].name_len && k<FS_MAX_FILENAME;k++) nm[k]=d[i].name[k];
+                nm[d[i].name_len]=0;
+                fb_puts(row,col," [",0x07);
+                fb_puts(row,col,nm,0x0F);
+                fb_puts(row,col,"]",0x07);
+            }
+            fb_puts(row,col,"\n",0x07);
+        }
+    }
+    // --- END DEBUG ---
+
+    // resolve inode(/x) dari root
     uint32_t ino_x = 0;
     if (!find_child_inode(2, "x", 1, &ino_x)) {
         fb_puts(row,col,"[!] cannot find inode of /x\n",0x0C);
@@ -84,7 +102,7 @@ static void fs_spec_checks(uint8_t *row, uint8_t *col) {
     fb_puts(row,col, (rc==0||rc==1) ? "[2] write /x/a -> OK (0|1)\n" : "[2] write /x/a -> FAIL\n",
             (rc==0||rc==1)?0x0A:0x0C);
 
-    // 3) read /x/a 8B -> 0 & isi "abc"
+    // 3) read /x/a 8B -> 0 (isi "abc")
     char b8[8]={0};
     fb_puts(row,col,"[3start]\n",0x0E);
     rq=(struct EXT2DriverRequest){
@@ -96,7 +114,7 @@ static void fs_spec_checks(uint8_t *row, uint8_t *col) {
     if (rc==0) { fb_puts(row,col,"[3] read /x/a -> 0, got: ",0x0A); fb_puts(row,col,b8,0x0F); fb_puts(row,col,"\n",0x0F); }
     else fb_puts(row,col,"[3] read /x/a -> FAIL\n",0x0C);
 
-    // 4) read /x/a 2B -> 2 (buffer kurang)
+    // 4) read /x/a 2B -> 2
     char b2[2];
     fb_puts(row,col,"[4start]\n",0x0E);
     rq=(struct EXT2DriverRequest){
@@ -107,7 +125,7 @@ static void fs_spec_checks(uint8_t *row, uint8_t *col) {
     fb_puts(row,col,"[4done]\n",0x0E);
     fb_puts(row,col, rc==2 ? "[4] read small -> 2 (OK)\n" : "[4] read small -> FAIL\n", rc==2?0x0A:0x0C);
 
-    // 5) readdir pada FILE (/x/a) -> 1 (tipe salah)
+    // 5) readdir pada file -> 1
     struct Ext2DirEntry ents1[4];
     fb_puts(row,col,"[5start]\n",0x0E);
     rq=(struct EXT2DriverRequest){
@@ -118,11 +136,11 @@ static void fs_spec_checks(uint8_t *row, uint8_t *col) {
     fb_puts(row,col,"[5done]\n",0x0E);
     fb_puts(row,col, rc==1 ? "[5] readdir on file -> 1 (OK)\n" : "[5] readdir on file -> FAIL\n", rc==1?0x0A:0x0C);
 
-    // 6) readdir /x dengan buffer kecil (1 entry) -> 2
+    // 6) readdir /x buffer kecil -> 2
     struct Ext2DirEntry one[1];
     fb_puts(row,col,"[6start]\n",0x0E);
     rq=(struct EXT2DriverRequest){
-        .parent_inode=2, .name="x", .name_len=1,   // baca /x sebagai child dari root
+        .parent_inode=2, .name="x", .name_len=1,
         .buf=one, .buffer_size=sizeof one
     };
     rc = read_directory(&rq);
@@ -149,7 +167,7 @@ static void fs_spec_checks(uint8_t *row, uint8_t *col) {
     fb_puts(row,col,"[8bdone]\n",0x0E);
     fb_puts(row,col, rc==0 ? "[8b] delete /x -> 0 (OK)\n" : "[8b] delete /x -> FAIL\n", rc==0?0x0A:0x0C);
 
-    // 9) delete /nope.txt -> 3 (not found)
+    // 9) delete /nope.txt -> 3
     fb_puts(row,col,"[9start]\n",0x0E);
     rq=(struct EXT2DriverRequest){ .parent_inode=2, .name="nope.txt", .name_len=8 };
     rc = delete(&rq);
@@ -158,9 +176,6 @@ static void fs_spec_checks(uint8_t *row, uint8_t *col) {
 
     fb_puts(row,col,"[spec] end\n\n",0x0B);
 }
-
-
-
 
 void kernel_setup(void) {
     // 0) GDT
@@ -180,12 +195,9 @@ void kernel_setup(void) {
     keyboard_init();
     __asm__ volatile ("sti");
     fb_puts(&row, &col, "[kbd] init OK\n", 0x0A);
-    
-    // 4) Enable interrupts (baru setelah IDT & kbd siap)
-    __asm__ volatile ("sti");
 
-    // 5) Filesystem: mount atau format+mount
-    const uint32_t FS_TOTAL_BLOCKS = 32768u; // 16MiB (ganti 8192u kalau 4MiB)
+    // 4) Filesystem: mount atau format+mount
+    const uint32_t FS_TOTAL_BLOCKS = 32768u; // 16MiB
     const uint32_t FS_TOTAL_INODES = 1024u;
     if (ext2_mount()) {
         fb_puts(&row, &col, "[fs] mount OK\n", 0x0A);
@@ -197,20 +209,13 @@ void kernel_setup(void) {
             fb_puts(&row, &col, "[fs] ERROR init\n", 0x0C);
     }
 
-    // 6) Jalankan suite cepat, lalu MASUK LOOP
-    // fs_run_full_suite(&row, &col);
+    // 5) Jalankan uji spesifikasi 2.6
     fs_spec_checks(&row, &col);
-    // kalau kursor sudah lewat layar, bersihin lalu reset ke (0,0)
-    // if (row >= 25) { 
-    //     framebuffer_clear(); 
-    //     row = 0; 
-    //     col = 0; 
-    // }
+
+    // 6) Masuk loop keyboard
     fb_puts(&row, &col, ">> Ready. Ketik di sini...\n", 0x07);
     framebuffer_set_cursor(row, col);
 
-
-    // 7) Main loop: echo keyboard (pasti dieksekusi)
     while (true) {
         char ch;
         if (keyboard_read_char(&ch)) {
@@ -231,6 +236,5 @@ void kernel_setup(void) {
             }
             framebuffer_set_cursor(row, col);
         }
-        // idle spot
     }
 }

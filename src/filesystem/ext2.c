@@ -319,6 +319,7 @@ static bool dir_add(uint32_t parent_ino,
                     uint8_t name_len,
                     uint8_t file_type)
 {
+    DBG('A'); // dir_add called
     struct Ext2Inode p;
     if (!load_inode(parent_ino, &p)) return false;
     if ((p.mode & EXT2_S_IFDIR) == 0) return false;
@@ -327,12 +328,18 @@ static bool dir_add(uint32_t parent_ino,
     for (int i = 0; i < FS_MAX_DIRECT_PTRS; i++) {
         uint32_t lba = p.direct[i];
         if (!lba) continue;
+        DBG('B'); // found existing block
+        DBG('0' + (char)(lba % 10)); // show last digit of LBA
         struct Ext2DirEntry entries[ENTRIES_PER_BLOCK];
         if (!read_block(lba, entries)) return false;
 
         for (uint32_t s = 0; s < ENTRIES_PER_BLOCK; s++) {
             if (entries[s].inode != 0) continue;
 
+            DBG('C'); // found empty slot
+            DBG('0' + (char)s); // show slot index
+            DBG('I'); // inode number
+            DBG('0' + (char)(child_ino % 10)); // show last digit of child inode
             entries[s].inode     = child_ino;
             entries[s].rec_len   = sizeof(struct Ext2DirEntry);
             entries[s].name_len  = name_len;
@@ -340,7 +347,18 @@ static bool dir_add(uint32_t parent_ino,
             for (uint32_t k = 0; k < FS_MAX_FILENAME; k++) entries[s].name[k] = 0;
             name_copy_len(entries[s].name, name, name_len);
 
-            return write_block(lba, entries);
+            // Verify the data before write
+            DBG('V'); // verify
+            DBG(entries[s].inode == 0 ? '0' : '1'); // is inode set?
+            
+            bool ok = write_block(lba, entries);
+            if (ok) {
+                DBG('D'); // write OK
+                DBG('0' + (char)(lba % 10)); // show last digit of LBA
+            } else {
+                DBG('E'); // write fail
+            }
+            return ok;
         }
     }
 
@@ -1009,47 +1027,58 @@ int32_t read(struct EXT2DriverRequest *req) {
 int32_t read_directory(struct EXT2DriverRequest *req) {
     if (!req || !req->buf) return -1;
     if (req->name_len != 0 && !name_ok(req->name, req->name_len)) return -1;
-    if (!parent_is_dir(req->parent_inode)) return 4;
 
+    // Pastikan parent inode valid & direktori
+    struct Ext2Inode parent;
+    if (!load_inode(req->parent_inode, &parent)) return 4;
+    if ((parent.mode & EXT2_S_IFDIR) == 0) return 4;
+
+    // Tentukan inode direktori yang mau dibaca
     uint32_t dir_ino = req->parent_inode;
-
-    // kalau ada nama anak, resolve inode anak dari parent
     if (req->name_len > 0) {
-        int child = dir_find_entry(req->parent_inode, req->name, req->name_len, 0,0,0);
-        if (child < 0) return 3;
+        // Cari anak bernama req->name di dalam parent
+        int child = dir_find_entry(req->parent_inode, req->name, req->name_len, 0, 0, 0);
+        if (child < 0) return 3; // tidak ditemukan
         dir_ino = (uint32_t)child;
     }
 
+    // Muat inode direktori target
     struct Ext2Inode di;
     if (!load_inode(dir_ino, &di)) return -1;
-    if ((di.mode & EXT2_S_IFDIR) == 0) return 1;
+    if ((di.mode & EXT2_S_IFDIR) == 0) return 1; // target bukan folder
 
-    // 2-pass: hitung dulu jumlah entri -> cek buffer -> salin
+    // === Pass-1: hitung total entry valid ===
     uint32_t total = 0;
-    for (int i=0;i<FS_MAX_DIRECT_PTRS;i++) {
+    for (int i = 0; i < FS_MAX_DIRECT_PTRS; i++) {
         uint32_t lba = di.direct[i];
         if (!lba) continue;
-        struct Ext2DirEntry e[ENTRIES_PER_BLOCK];
+        DBG('R'); // Reading block
+        DBG('0' + (char)(lba % 10)); // show last digit of LBA
+        struct Ext2DirEntry e[FS_BLOCK_SIZE / sizeof(struct Ext2DirEntry)];
         if (!read_block(lba, e)) return -1;
-        for (uint32_t s=0;s<ENTRIES_PER_BLOCK;s++) if (e[s].inode != 0) total++;
+        for (uint32_t s = 0; s < (FS_BLOCK_SIZE / sizeof(struct Ext2DirEntry)); s++) {
+            if (e[s].inode != 0) total++;
+        }
     }
 
     uint32_t max_entries = req->buffer_size / sizeof(struct Ext2DirEntry);
     if (total > max_entries) return 2; // buffer kurang
 
+    // === Pass-2: salin ke buffer user ===
     uint32_t w = 0;
-    for (int i=0;i<FS_MAX_DIRECT_PTRS;i++) {
+    for (int i = 0; i < FS_MAX_DIRECT_PTRS; i++) {
         uint32_t lba = di.direct[i];
         if (!lba) continue;
-        struct Ext2DirEntry e[ENTRIES_PER_BLOCK];
+        struct Ext2DirEntry e[FS_BLOCK_SIZE / sizeof(struct Ext2DirEntry)];
         if (!read_block(lba, e)) return -1;
-        for (uint32_t s=0;s<ENTRIES_PER_BLOCK;s++) {
+        for (uint32_t s = 0; s < (FS_BLOCK_SIZE / sizeof(struct Ext2DirEntry)); s++) {
             if (e[s].inode == 0) continue;
             ((struct Ext2DirEntry*)req->buf)[w++] = e[s];
         }
     }
     return 0;
 }
+
 
 /* WRITE (file/dir) */
 int32_t write(struct EXT2DriverRequest *req) {
@@ -1061,8 +1090,12 @@ int32_t write(struct EXT2DriverRequest *req) {
     // sudah ada?
     int child = dir_find_entry(req->parent_inode, req->name, req->name_len, 0,0,0);
     if (req->is_directory) {
-        if (child >= 0) return 1; // EEXIST
+        if (child >= 0) {
+            DBG('X'); // already exists
+            return 1; // EEXIST
+        }
         uint32_t ino_new;
+        DBG('N'); // creating new dir
         if (!ext2_create_dir_at(req->parent_inode, req->name, req->name_len, &ino_new)) return -1;
         return 0;
     } else {
