@@ -32,7 +32,7 @@ OBJS := \
 	$(BIN)/intsetup.o \
 	$(BIN)/keyboard.o \
 	$(BIN)/driver/disk.o \
-	$(BIN)/filesystem/ext2.o
+	$(BIN)/filesystem/ext2.o \
 
 # ==== PHONY
 .PHONY: build just-build run iso clean dirs disk
@@ -137,4 +137,3 @@ $(DISK_IMG):
 clean:
 	rm -rf $(BIN)/*
 	@echo "Clean"
-	
