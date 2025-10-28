@@ -319,7 +319,6 @@ static bool dir_add(uint32_t parent_ino,
                     uint8_t name_len,
                     uint8_t file_type)
 {
-    DBG('A'); // dir_add called
     struct Ext2Inode p;
     if (!load_inode(parent_ino, &p)) return false;
     if ((p.mode & EXT2_S_IFDIR) == 0) return false;
@@ -328,18 +327,12 @@ static bool dir_add(uint32_t parent_ino,
     for (int i = 0; i < FS_MAX_DIRECT_PTRS; i++) {
         uint32_t lba = p.direct[i];
         if (!lba) continue;
-        DBG('B'); // found existing block
-        DBG('0' + (char)(lba % 10)); // show last digit of LBA
         struct Ext2DirEntry entries[ENTRIES_PER_BLOCK];
         if (!read_block(lba, entries)) return false;
 
         for (uint32_t s = 0; s < ENTRIES_PER_BLOCK; s++) {
             if (entries[s].inode != 0) continue;
 
-            DBG('C'); // found empty slot
-            DBG('0' + (char)s); // show slot index
-            DBG('I'); // inode number
-            DBG('0' + (char)(child_ino % 10)); // show last digit of child inode
             entries[s].inode     = child_ino;
             entries[s].rec_len   = sizeof(struct Ext2DirEntry);
             entries[s].name_len  = name_len;
@@ -348,16 +341,8 @@ static bool dir_add(uint32_t parent_ino,
             name_copy_len(entries[s].name, name, name_len);
 
             // Verify the data before write
-            DBG('V'); // verify
-            DBG(entries[s].inode == 0 ? '0' : '1'); // is inode set?
             
             bool ok = write_block(lba, entries);
-            if (ok) {
-                DBG('D'); // write OK
-                DBG('0' + (char)(lba % 10)); // show last digit of LBA
-            } else {
-                DBG('E'); // write fail
-            }
             return ok;
         }
     }
@@ -1052,8 +1037,6 @@ int32_t read_directory(struct EXT2DriverRequest *req) {
     for (int i = 0; i < FS_MAX_DIRECT_PTRS; i++) {
         uint32_t lba = di.direct[i];
         if (!lba) continue;
-        DBG('R'); // Reading block
-        DBG('0' + (char)(lba % 10)); // show last digit of LBA
         struct Ext2DirEntry e[FS_BLOCK_SIZE / sizeof(struct Ext2DirEntry)];
         if (!read_block(lba, e)) return -1;
         for (uint32_t s = 0; s < (FS_BLOCK_SIZE / sizeof(struct Ext2DirEntry)); s++) {
@@ -1091,11 +1074,9 @@ int32_t write(struct EXT2DriverRequest *req) {
     int child = dir_find_entry(req->parent_inode, req->name, req->name_len, 0,0,0);
     if (req->is_directory) {
         if (child >= 0) {
-            DBG('X'); // already exists
             return 1; // EEXIST
         }
         uint32_t ino_new;
-        DBG('N'); // creating new dir
         if (!ext2_create_dir_at(req->parent_inode, req->name, req->name_len, &ino_new)) return -1;
         return 0;
     } else {
