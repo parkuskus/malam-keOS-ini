@@ -18,9 +18,9 @@ LFLAGS := -m elf_i386 -T $(SRC)/linker.ld
 # ==== FILES
 KERNEL_ELF := $(BIN)/kernel
 ISO_FILE   := $(BIN)/OS2025.iso
+DISK_IMG   := $(BIN)/disk.img  # HDD image untuk test driver disk
 
-# + GDT: tambahkan $(BIN)/gdt.o
-# + KEYBOARD: tambahkan $(BIN)/keyboard.o
+# ==== OBJECTS
 OBJS := \
 	$(BIN)/kernel.o \
 	$(BIN)/kernel-entrypoint.o \
@@ -30,10 +30,12 @@ OBJS := \
 	$(BIN)/idt.o \
 	$(BIN)/interrupt.o \
 	$(BIN)/intsetup.o \
-	$(BIN)/keyboard.o
+	$(BIN)/keyboard.o \
+	$(BIN)/driver/disk.o \
+	$(BIN)/filesystem/ext2.o \
 
 # ==== PHONY
-.PHONY: build just-build run iso clean dirs
+.PHONY: build just-build run iso clean dirs disk
 
 # VSCode biasanya panggil "build". Ini akan build & RUN qemu.
 build: run
@@ -42,15 +44,15 @@ build: run
 just-build: iso
 	@echo "Build selesai: $(ISO_FILE)"
 
-# Jalankan QEMU
-run: iso
-	qemu-system-i386 -cdrom $(ISO_FILE)
+# Jalankan QEMU (CD-ROM untuk boot, plus HDD untuk driver ATA PIO)
+run: iso disk
+	qemu-system-i386 -cdrom $(ISO_FILE) -drive file=$(strip $(DISK_IMG)),format=raw,if=ide,media=disk
 
 # Buat ISO bootable (GRUB legacy, sesuai spek)
 iso: $(KERNEL_ELF) $(SRC)/menu.lst other/grub1 | dirs
-	cp $(BIN)/kernel        $(ISO)/boot/
-	cp other/grub1         $(GRUB)/
-	cp $(SRC)/menu.lst     $(GRUB)/
+	cp $(BIN)/kernel    $(ISO)/boot/
+	cp other/grub1     $(GRUB)/
+	cp $(SRC)/menu.lst $(GRUB)/
 	@if command -v genisoimage >/dev/null 2>&1; then \
 	  genisoimage -R -b boot/grub/grub1 -no-emul-boot -boot-load-size 4 \
 	    -A os -input-charset utf8 -quiet -boot-info-table \
@@ -69,14 +71,13 @@ $(KERNEL_ELF): $(OBJS) | dirs
 	$(LD) $(LFLAGS) $(OBJS) -o $(KERNEL_ELF)
 	@echo "✔ Linked -> $(KERNEL_ELF)"
 
-# Compile & Assemble
+# ==== Compile & Assemble
 $(BIN)/kernel.o: $(SRC)/kernel.c | dirs
 	$(CC) $(CFLAGS) -c $< -o $@
 
 $(BIN)/kernel-entrypoint.o: $(SRC)/kernel-entrypoint.s | dirs
 	$(AS) $(AFLAGS) $< -o $@
 
-# + GDT: compile source GDT
 $(BIN)/cpu/gdt.o: $(SRC)/cpu/gdt.c | dirs
 	$(CC) $(CFLAGS) -c $< -o $@
 
@@ -95,8 +96,16 @@ $(BIN)/interrupt.o: $(SRC)/interrupt.c | dirs
 $(BIN)/intsetup.o: $(SRC)/intsetup.s | dirs
 	$(AS) $(AFLAGS) $< -o $@
 
-# + KEYBOARD: compile driver keyboard
 $(BIN)/keyboard.o: $(SRC)/keyboard.c | dirs
+	$(CC) $(CFLAGS) -c $< -o $@
+
+# === Disk driver
+$(BIN)/driver/disk.o: $(SRC)/driver/disk.c | dirs
+	$(CC) $(CFLAGS) -c $< -o $@
+
+# === Filesystem (relax warning hanya untuk file ini)
+$(BIN)/filesystem/ext2.o: CFLAGS += -Wno-unused-function -Wno-unused-parameter -Wno-error=unused-function -Wno-error=unused-parameter
+$(BIN)/filesystem/ext2.o: $(SRC)/filesystem/ext2.c | dirs
 	$(CC) $(CFLAGS) -c $< -o $@
 
 # Pastikan semua folder ada
@@ -104,8 +113,25 @@ dirs:
 	@mkdir -p $(BIN) \
 	         $(BIN)/cpu \
 	         $(BIN)/text \
+	         $(BIN)/driver \
+	         $(BIN)/filesystem \
 	         $(ISO)/boot \
 	         $(GRUB)
+
+# Buat disk image 16 MiB kalau belum ada (untuk test driver disk)
+disk: $(DISK_IMG)
+
+$(DISK_IMG):
+	@if [ ! -f $(DISK_IMG) ]; then \
+	  echo "Membuat $(DISK_IMG) (16 MiB)"; \
+	  if command -v dd >/dev/null 2>&1; then \
+	    dd if=/dev/zero of=$(DISK_IMG) bs=1M count=16 >/dev/null 2>&1; \
+	  elif command -v fsutil >/dev/null 2>&1; then \
+	    fsutil file createnew $(DISK_IMG) 16777216 >/dev/null 2>&1; \
+	  else \
+	    echo "WARNING: dd/fsutil tidak ditemukan. Buat manual: dd if=/dev/zero of=$(DISK_IMG) bs=1M count=16"; \
+	  fi; \
+	fi
 
 # Bersih-bersih
 clean:
