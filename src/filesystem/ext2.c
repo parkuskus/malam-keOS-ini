@@ -814,14 +814,14 @@ int32_t read(struct EXT2DriverRequest *req) {
 int32_t read_directory(struct EXT2DriverRequest *req) {
     if (!req || !req->buf) return -1;
     if (req->name_len != 0 && !name_ok(req->name, req->name_len)) return -1;
-    if (!parent_is_dir(req->parent_inode)) return 3; // parent invalid
+    if (!parent_is_dir(req->parent_inode)) return 4; // parent invalid
 
     uint32_t dir_ino = req->parent_inode;
     if (req->name_len > 0) {
         char path[128];
         if (!build_abs_path(path, sizeof(path), req->parent_inode, req->name, req->name_len)) return 3;
         int ino = resolve_path_to_inode(path);
-        if (ino < 0) return 2; // folder tidak ditemukan
+        if (ino < 0) return 3; // folder tidak ditemukan
         dir_ino = (uint32_t)ino;
     }
 
@@ -849,10 +849,10 @@ int32_t read_directory(struct EXT2DriverRequest *req) {
 int32_t write(struct EXT2DriverRequest *req) {
     if (!req) return -1;
     if (!name_ok(req->name, req->name_len)) return -1;
-    if (!parent_is_dir(req->parent_inode)) return 2; // parent invalid
+    if (!parent_is_dir(req->parent_inode)) return 4; // parent invalid
 
     char path[128];
-    if (!build_abs_path(path, sizeof(path), req->parent_inode, req->name, req->name_len)) return 2;
+    if (!build_abs_path(path, sizeof(path), req->parent_inode, req->name, req->name_len)) return 4;
 
     int ino_exist = resolve_path_to_inode(path);
     if (ino_exist >= 0) return 1; // nama sudah ada
@@ -873,13 +873,13 @@ int32_t write(struct EXT2DriverRequest *req) {
 int32_t delete(struct EXT2DriverRequest *req) {
     if (!req) return -1;
     if (!name_ok(req->name, req->name_len)) return -1;
-    if (!parent_is_dir(req->parent_inode)) return 3; // parent invalid
+    if (!parent_is_dir(req->parent_inode)) return 4; // parent invalid
 
     char path[128];
-    if (!build_abs_path(path, sizeof(path), req->parent_inode, req->name, req->name_len)) return 3;
+    if (!build_abs_path(path, sizeof(path), req->parent_inode, req->name, req->name_len)) return 4;
 
     int ino = resolve_path_to_inode(path);
-    if (ino < 0) return 1; // entry tidak ditemukan
+    if (ino < 0) return 3; // entry tidak ditemukan
 
     struct Ext2Inode node;
     if (!load_inode((uint32_t)ino, &node)) return -1;
