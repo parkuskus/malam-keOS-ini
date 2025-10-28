@@ -25,105 +25,195 @@ static void fb_puts(uint8_t *r, uint8_t *c, const char *s, uint8_t attr) {
     framebuffer_set_cursor(*r, *c);
 }
 
-// ==== TEST SUITE: CRUD + negative cases (ringkas, non-blocking) ====
-static void fs_run_full_suite(uint8_t *row, uint8_t *col) {
-    struct EXT2DriverRequest rq;
-    int32_t rc;
+// === UJI SPEK 2.6: jalankan 9 skenario & print RC ===
+static void fs_spec_checks(uint8_t *row, uint8_t *col) {
+    struct EXT2DriverRequest rq; int32_t rc;
+    fb_puts(row,col,"[spec] begin 2.6 checks\n",0x0B);
 
-    fb_puts(row,col,"[suite] START (about to test...)\n",0x0B);
-
-    // 1) mkdir /docs (OK pertama, EEXIST run berikutnya)
-    rq = (struct EXT2DriverRequest){0};
-    rq.parent_inode = 2; rq.name="docs"; rq.name_len=4; rq.is_directory=true;
+    // 1) mkdir /x -> 0 | 1
+    fb_puts(row,col,"[1start]\n",0x0E);
+    rq=(struct EXT2DriverRequest){.parent_inode=2,.name="x",.name_len=1,.is_directory=true};
     rc = write(&rq);
-    fb_puts(row,col, (rc==0) ? "mkdir /docs -> OK\n" :
-                          (rc==1) ? "mkdir /docs -> EEXIST (OK run kedua)\n" :
-                                    "mkdir /docs -> FAIL\n", (rc==0||rc==1)?0x0A:0x0C);
+    fb_puts(row,col,"[1done]\n",0x0E);
+    fb_puts(row,col, (rc==0||rc==1) ? "[1] mkdir /x -> OK (0|1)\n" : "[1] mkdir /x -> FAIL\n",
+            (rc==0||rc==1)?0x0A:0x0C);
 
-    // 2) create+write /hello.txt (pakai ukuran string yang benar)
-    const char *msg = "Halo IF2130!\nEXT2-IF2130 CRUD test.\n";
-    rq = (struct EXT2DriverRequest){0};
-    rq.parent_inode=2; rq.name="hello.txt"; rq.name_len=9;
-    rq.is_directory=false; rq.buf=(void*)msg;
-    // panjang tepat 36 byte; boleh juga strlen_local(msg) kalau kamu expose
-    rq.buffer_size=36u;
+    // 2) write /x/a "abc" -> 0 | 1
+    const char *s="abc";
+    fb_puts(row,col,"[2start]\n",0x0E);
+    rq=(struct EXT2DriverRequest){.parent_inode=2,.name="x/a",.name_len=3,
+                                  .is_directory=false,.buf=(void*)s,.buffer_size=3};
     rc = write(&rq);
-    fb_puts(row,col, (rc==0) ? "create/write /hello.txt -> OK\n" :
-                          (rc==1) ? "create/write /hello.txt -> EEXIST (OK run kedua)\n" :
-                                    "create/write /hello.txt -> FAIL\n", (rc==0||rc==1)?0x0A:0x0C);
+    fb_puts(row,col,"[2done]\n",0x0E);
+    fb_puts(row,col, (rc==0||rc==1) ? "[2] write /x/a -> OK (0|1)\n" : "[2] write /x/a -> FAIL\n",
+            (rc==0||rc==1)?0x0A:0x0C);
 
-    // 3) read /hello.txt (buffer cukup)
-    char buf_ok[128]; for (int i=0;i<128;i++) buf_ok[i]=0;
-    rq = (struct EXT2DriverRequest){0};
-    rq.parent_inode=2; rq.name="hello.txt"; rq.name_len=9;
-    rq.buf=buf_ok; rq.buffer_size=sizeof(buf_ok);
+    // 3) read /x/a 8B -> 0 & isi "abc"
+    char b8[8]={0};
+    fb_puts(row,col,"[3start]\n",0x0E);
+    rq=(struct EXT2DriverRequest){.parent_inode=2,.name="x/a",.name_len=3,
+                                  .buf=b8,.buffer_size=sizeof b8};
     rc = read(&rq);
-    if (rc==0) { fb_puts(row,col,"read /hello.txt -> OK : ",0x0A); fb_puts(row,col,buf_ok,0x0F); }
-    else       { fb_puts(row,col,"read /hello.txt -> FAIL\n",0x0C); }
+    fb_puts(row,col,"[3done]\n",0x0E);
+    if (rc==0) { fb_puts(row,col,"[3] read /x/a -> 0, got: ",0x0A); fb_puts(row,col,b8,0x0F); fb_puts(row,col,"\n",0x0F); }
+    else fb_puts(row,col,"[3] read /x/a -> FAIL\n",0x0C);
 
-    // 4) read /hello.txt (buffer kurang) => 2
-    char buf_small[8];
-    rq = (struct EXT2DriverRequest){0};
-    rq.parent_inode=2; rq.name="hello.txt"; rq.name_len=9;
-    rq.buf=buf_small; rq.buffer_size=sizeof(buf_small);
+    // 4) read /x/a 2B -> 2 (buffer kurang)
+    char b2[2];
+    fb_puts(row,col,"[4start]\n",0x0E);
+    rq=(struct EXT2DriverRequest){.parent_inode=2,.name="x/a",.name_len=3,
+                                  .buf=b2,.buffer_size=sizeof b2};
     rc = read(&rq);
-    fb_puts(row,col, (rc==2) ? "read small buffer -> 2 (OK)\n" : "read small buffer -> FAIL\n", (rc==2)?0x0A:0x0C);
+    fb_puts(row,col,"[4done]\n",0x0E);
+    fb_puts(row,col, rc==2 ? "[4] read small -> 2 (OK)\n" : "[4] read small -> FAIL\n", rc==2?0x0A:0x0C);
 
-    // 5) readdir pada file => 1
-    struct Ext2DirEntry ents[16];
-    rq = (struct EXT2DriverRequest){0};
-    rq.parent_inode=2; rq.name="hello.txt"; rq.name_len=9;
-    rq.buf=ents; rq.buffer_size=sizeof(ents);
+    // 5) readdir pada file -> 1 (tipe salah)
+    struct Ext2DirEntry ents1[4];
+    fb_puts(row,col,"[5start]\n",0x0E);
+    rq=(struct EXT2DriverRequest){.parent_inode=2,.name="x/a",.name_len=3,
+                                  .buf=ents1,.buffer_size=sizeof ents1};
     rc = read_directory(&rq);
-    fb_puts(row,col, (rc==1) ? "readdir on file -> 1 (OK)\n" : "readdir on file -> FAIL\n", (rc==1)?0x0A:0x0C);
+    fb_puts(row,col,"[5done]\n",0x0E);
+    fb_puts(row,col, rc==1 ? "[5] readdir on file -> 1 (OK)\n" : "[5] readdir on file -> FAIL\n", rc==1?0x0A:0x0C);
 
-    // 6) readdir root => 0
-    rq = (struct EXT2DriverRequest){0};
-    rq.parent_inode=2; rq.buf=ents; rq.buffer_size=sizeof(ents);
+    // 6) readdir /x dengan buffer 1 entry -> 2
+    struct Ext2DirEntry one[1];
+    fb_puts(row,col,"[6start]\n",0x0E);
+    rq=(struct EXT2DriverRequest){.parent_inode=2,.name="x",.name_len=1,
+                                  .buf=one,.buffer_size=sizeof one};
     rc = read_directory(&rq);
-    fb_puts(row,col, (rc==0) ? "readdir / -> OK\n" : "readdir / -> FAIL\n", (rc==0)?0x0A:0x0C);
+    fb_puts(row,col,"[6done]\n",0x0E);
+    fb_puts(row,col, rc==2 ? "[6] readdir small -> 2 (OK)\n" : "[6] readdir small -> FAIL\n", rc==2?0x0A:0x0C);
 
-    // 7) delete folder non-empty => 2
-    fb_puts(row,col,"[7a] recreate /docs...\n",0x0E);
-    // buat /docs dulu (kalau belum ada dari step 1)
-    rq = (struct EXT2DriverRequest){0};
-    rq.parent_inode=2; rq.name="docs"; rq.name_len=4; rq.is_directory=true;
-    write(&rq); // buat /docs lagi jika sudah dihapus
-    
-    fb_puts(row,col,"[7b] create /docs/a.txt...\n",0x0E);
-    // buat isi /docs
-    bool created = ext2_create_file("/docs/a.txt");
-    fb_puts(row,col, created ? "[7c] created OK\n" : "[7c] create FAILED\n", created?0x0A:0x0C);
-    
-    if (created) {
-        fb_puts(row,col,"[7d] write to a.txt...\n",0x0E);
-        bool written = ext2_write_file("/docs/a.txt", "isi", 3, 0);
-        fb_puts(row,col, written ? "[7e] write OK\n" : "[7e] write FAILED\n", written?0x0A:0x0C);
-    }
-    
-    fb_puts(row,col,"[7f] delete /docs (should fail)...\n",0x0E);
-    rq = (struct EXT2DriverRequest){0};
-    rq.parent_inode=2; rq.name="docs"; rq.name_len=4;
+    // 7) delete /x saat masih ada a -> 2 (dir tak kosong)
+    fb_puts(row,col,"[7start]\n",0x0E);
+    rq=(struct EXT2DriverRequest){.parent_inode=2,.name="x",.name_len=1};
     rc = delete(&rq);
-    fb_puts(row,col, (rc==2) ? "delete /docs (non-empty) -> 2 (OK)\n" : "delete /docs (non-empty) -> FAIL\n", (rc==2)?0x0A:0x0C);
+    fb_puts(row,col,"[7done]\n",0x0E);
+    fb_puts(row,col, rc==2 ? "[7] delete /x (non-empty) -> 2 (OK)\n" : "[7] delete /x -> FAIL\n", rc==2?0x0A:0x0C);
 
-    // 8) kosongkan lalu delete => 0
-    if (ext2_delete("/docs/a.txt")) {
-        fb_puts(row,col, "delete /docs/a.txt -> OK\n", 0x0A);
-    }
-    rq = (struct EXT2DriverRequest){0};
-    rq.parent_inode=2; rq.name="docs"; rq.name_len=4;
+    // 8) delete /x/a -> 0, lalu delete /x -> 0
+    fb_puts(row,col,"[8astart]\n",0x0E);
+    rq=(struct EXT2DriverRequest){.parent_inode=2,.name="x/a",.name_len=3};
     rc = delete(&rq);
-    fb_puts(row,col, (rc==0) ? "delete /docs (empty) -> OK\n" : "delete /docs (empty) -> FAIL\n", (rc==0)?0x0A:0x0C);
+    fb_puts(row,col,"[8adone]\n",0x0E);
+    fb_puts(row,col, rc==0 ? "[8a] delete /x/a -> 0 (OK)\n" : "[8a] delete /x/a -> FAIL\n", rc==0?0x0A:0x0C);
 
-    // 9) delete file tidak ada => 1
-    rq = (struct EXT2DriverRequest){0};
-    rq.parent_inode=2; rq.name="nope.txt"; rq.name_len=8;
+    fb_puts(row,col,"[8bstart]\n",0x0E);
+    rq=(struct EXT2DriverRequest){.parent_inode=2,.name="x",.name_len=1};
     rc = delete(&rq);
-    fb_puts(row,col, (rc==1) ? "delete nope.txt -> 1 (OK)\n" : "delete nope.txt -> FAIL\n", (rc==1)?0x0A:0x0C);
+    fb_puts(row,col,"[8bdone]\n",0x0E);
+    fb_puts(row,col, rc==0 ? "[8b] delete /x -> 0 (OK)\n" : "[8b] delete /x -> FAIL\n", rc==0?0x0A:0x0C);
 
-    fb_puts(row,col,"[suite] END\n\n",0x0B);
+    // 9) delete /nope.txt -> 3 (not found)
+    fb_puts(row,col,"[9start]\n",0x0E);
+    rq=(struct EXT2DriverRequest){.parent_inode=2,.name="nope.txt",.name_len=8};
+    rc = delete(&rq);
+    fb_puts(row,col,"[9done]\n",0x0E);
+    fb_puts(row,col, rc==3 ? "[9] delete /nope.txt -> 3 (OK)\n" : "[9] delete /nope.txt -> FAIL\n", rc==3?0x0A:0x0C);
+
+    fb_puts(row,col,"[spec] end\n\n",0x0B);
 }
+
+// ==== TEST SUITE: CRUD + negative cases (ringkas, non-blocking) ====
+// static void fs_run_full_suite(uint8_t *row, uint8_t *col) {
+//     struct EXT2DriverRequest rq;
+//     int32_t rc;
+
+//     fb_puts(row,col,"[suite] START (about to test...)\n",0x0B);
+
+//     // 1) mkdir /docs (OK pertama, EEXIST run berikutnya)
+//     rq = (struct EXT2DriverRequest){0};
+//     rq.parent_inode = 2; rq.name="docs"; rq.name_len=4; rq.is_directory=true;
+//     rc = write(&rq);
+//     fb_puts(row,col, (rc==0) ? "mkdir /docs -> OK\n" :
+//                           (rc==1) ? "mkdir /docs -> EEXIST (OK run kedua)\n" :
+//                                     "mkdir /docs -> FAIL\n", (rc==0||rc==1)?0x0A:0x0C);
+
+//     // 2) create+write /hello.txt (pakai ukuran string yang benar)
+//     const char *msg = "Halo IF2130!\nEXT2-IF2130 CRUD test.\n";
+//     rq = (struct EXT2DriverRequest){0};
+//     rq.parent_inode=2; rq.name="hello.txt"; rq.name_len=9;
+//     rq.is_directory=false; rq.buf=(void*)msg;
+//     // panjang tepat 36 byte; boleh juga strlen_local(msg) kalau kamu expose
+//     rq.buffer_size=36u;
+//     rc = write(&rq);
+//     fb_puts(row,col, (rc==0) ? "create/write /hello.txt -> OK\n" :
+//                           (rc==1) ? "create/write /hello.txt -> EEXIST (OK run kedua)\n" :
+//                                     "create/write /hello.txt -> FAIL\n", (rc==0||rc==1)?0x0A:0x0C);
+
+//     // 3) read /hello.txt (buffer cukup)
+//     char buf_ok[128]; for (int i=0;i<128;i++) buf_ok[i]=0;
+//     rq = (struct EXT2DriverRequest){0};
+//     rq.parent_inode=2; rq.name="hello.txt"; rq.name_len=9;
+//     rq.buf=buf_ok; rq.buffer_size=sizeof(buf_ok);
+//     rc = read(&rq);
+//     if (rc==0) { fb_puts(row,col,"read /hello.txt -> OK : ",0x0A); fb_puts(row,col,buf_ok,0x0F); }
+//     else       { fb_puts(row,col,"read /hello.txt -> FAIL\n",0x0C); }
+
+//     // 4) read /hello.txt (buffer kurang) => 2
+//     char buf_small[8];
+//     rq = (struct EXT2DriverRequest){0};
+//     rq.parent_inode=2; rq.name="hello.txt"; rq.name_len=9;
+//     rq.buf=buf_small; rq.buffer_size=sizeof(buf_small);
+//     rc = read(&rq);
+//     fb_puts(row,col, (rc==2) ? "read small buffer -> 2 (OK)\n" : "read small buffer -> FAIL\n", (rc==2)?0x0A:0x0C);
+
+//     // 5) readdir pada file => 1
+//     struct Ext2DirEntry ents[16];
+//     rq = (struct EXT2DriverRequest){0};
+//     rq.parent_inode=2; rq.name="hello.txt"; rq.name_len=9;
+//     rq.buf=ents; rq.buffer_size=sizeof(ents);
+//     rc = read_directory(&rq);
+//     fb_puts(row,col, (rc==1) ? "readdir on file -> 1 (OK)\n" : "readdir on file -> FAIL\n", (rc==1)?0x0A:0x0C);
+
+//     // 6) readdir root => 0
+//     rq = (struct EXT2DriverRequest){0};
+//     rq.parent_inode=2; rq.buf=ents; rq.buffer_size=sizeof(ents);
+//     rc = read_directory(&rq);
+//     fb_puts(row,col, (rc==0) ? "readdir / -> OK\n" : "readdir / -> FAIL\n", (rc==0)?0x0A:0x0C);
+
+//     // 7) delete folder non-empty => 2
+//     fb_puts(row,col,"[7a] recreate /docs...\n",0x0E);
+//     // buat /docs dulu (kalau belum ada dari step 1)
+//     rq = (struct EXT2DriverRequest){0};
+//     rq.parent_inode=2; rq.name="docs"; rq.name_len=4; rq.is_directory=true;
+//     write(&rq); // buat /docs lagi jika sudah dihapus
+    
+//     fb_puts(row,col,"[7b] create /docs/a.txt...\n",0x0E);
+//     // buat isi /docs
+//     bool created = ext2_create_file("/docs/a.txt");
+//     fb_puts(row,col, created ? "[7c] created OK\n" : "[7c] create FAILED\n", created?0x0A:0x0C);
+    
+//     if (created) {
+//         fb_puts(row,col,"[7d] write to a.txt...\n",0x0E);
+//         bool written = ext2_write_file("/docs/a.txt", "isi", 3, 0);
+//         fb_puts(row,col, written ? "[7e] write OK\n" : "[7e] write FAILED\n", written?0x0A:0x0C);
+//     }
+    
+//     fb_puts(row,col,"[7f] delete /docs (should fail)...\n",0x0E);
+//     rq = (struct EXT2DriverRequest){0};
+//     rq.parent_inode=2; rq.name="docs"; rq.name_len=4;
+//     rc = delete(&rq);
+//     fb_puts(row,col, (rc==2) ? "delete /docs (non-empty) -> 2 (OK)\n" : "delete /docs (non-empty) -> FAIL\n", (rc==2)?0x0A:0x0C);
+
+//     // 8) kosongkan lalu delete => 0
+//     if (ext2_delete("/docs/a.txt")) {
+//         fb_puts(row,col, "delete /docs/a.txt -> OK\n", 0x0A);
+//     }
+//     rq = (struct EXT2DriverRequest){0};
+//     rq.parent_inode=2; rq.name="docs"; rq.name_len=4;
+//     rc = delete(&rq);
+//     fb_puts(row,col, (rc==0) ? "delete /docs (empty) -> OK\n" : "delete /docs (empty) -> FAIL\n", (rc==0)?0x0A:0x0C);
+
+//     // 9) delete file tidak ada => 1
+//     rq = (struct EXT2DriverRequest){0};
+//     rq.parent_inode=2; rq.name="nope.txt"; rq.name_len=8;
+//     rc = delete(&rq);
+//     fb_puts(row,col, (rc==1) ? "delete nope.txt -> 1 (OK)\n" : "delete nope.txt -> FAIL\n", (rc==1)?0x0A:0x0C);
+
+//     fb_puts(row,col,"[suite] END\n\n",0x0B);
+// }
 
 void kernel_setup(void) {
     // 0) GDT
@@ -161,9 +251,17 @@ void kernel_setup(void) {
     }
 
     // 6) Jalankan suite cepat, lalu MASUK LOOP
-    fs_run_full_suite(&row, &col);
+    // fs_run_full_suite(&row, &col);
+    fs_spec_checks(&row, &col);
+    // kalau kursor sudah lewat layar, bersihin lalu reset ke (0,0)
+    // if (row >= 25) { 
+    //     framebuffer_clear(); 
+    //     row = 0; 
+    //     col = 0; 
+    // }
     fb_puts(&row, &col, ">> Ready. Ketik di sini...\n", 0x07);
     framebuffer_set_cursor(row, col);
+
 
     // 7) Main loop: echo keyboard (pasti dieksekusi)
     while (true) {
