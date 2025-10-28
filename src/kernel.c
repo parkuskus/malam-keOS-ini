@@ -44,20 +44,22 @@ static void fb_puts(uint8_t *r, uint8_t *c, const char *s, uint8_t attr) {
     while (*s) {
         char ch = *s++;
         if (ch == '\n') {
+            *c = 0;          // <- penting: reset ke kolom 0
             (*r)++;
         } else {
             framebuffer_write(*r, *c, ch, attr, 0x00);
             if (++(*c) >= VGA_COLS) { *c = 0; (*r)++; }
         }
 
-        // SCROLL jika melewati layar
+        // SCROLL bila melewati layar
         if (*r >= VGA_ROWS) {
             fb_scroll_up(1);
-            *r = VGA_ROWS - 1;   // kursor tetap di baris terakhir
+            *r = VGA_ROWS - 1;
         }
     }
     framebuffer_set_cursor(*r, *c);
 }
+
 
 
 // ===== helper: cari inode anak bernama `name` di dalam direktori `parent_ino`
