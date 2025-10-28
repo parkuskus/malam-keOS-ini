@@ -306,77 +306,71 @@ static bool dir_find_free_slot_or_grow(uint32_t dir_ino, uint32_t *out_lba, uint
     return false; /* kehabisan direct ptr */
 }
 
+static void name_copy_len(char dst[FS_MAX_FILENAME], const char *src, uint8_t len) {
+    if (len >= FS_MAX_FILENAME) len = FS_MAX_FILENAME - 1;
+    for (uint8_t i = 0; i < len; i++) dst[i] = src[i];
+    dst[len] = 0; // pastikan null-terminated di storage
+}
+
+
 static bool dir_add(uint32_t parent_ino,
                     uint32_t child_ino,
                     const char *name,
+                    uint8_t name_len,
                     uint8_t file_type)
 {
-    // Muat inode parent
     struct Ext2Inode p;
     if (!load_inode(parent_ino, &p)) return false;
     if ((p.mode & EXT2_S_IFDIR) == 0) return false;
 
-    uint8_t nlen = (uint8_t)strlen_local(name);
-    if (nlen == 0) return false;
-
-    // 1) Coba cari slot kosong pada blok-blok yang sudah ada
+    // coba di blok-blok yang sudah ada
     for (int i = 0; i < FS_MAX_DIRECT_PTRS; i++) {
         uint32_t lba = p.direct[i];
-        if (lba == 0) continue; // skip pointer kosong
-
+        if (!lba) continue;
         struct Ext2DirEntry entries[ENTRIES_PER_BLOCK];
         if (!read_block(lba, entries)) return false;
 
         for (uint32_t s = 0; s < ENTRIES_PER_BLOCK; s++) {
-            if (entries[s].inode != 0) continue;       // slot terpakai
-            // Tulis entri baru
+            if (entries[s].inode != 0) continue;
+
             entries[s].inode     = child_ino;
             entries[s].rec_len   = sizeof(struct Ext2DirEntry);
-            entries[s].name_len  = nlen;
+            entries[s].name_len  = name_len;
             entries[s].file_type = file_type;
-            // pastikan name ter-terminated
-            for (uint32_t k=0; k<FS_MAX_FILENAME; k++) entries[s].name[k] = 0;
-            strcpy_local(entries[s].name, name);
+            for (uint32_t k = 0; k < FS_MAX_FILENAME; k++) entries[s].name[k] = 0;
+            name_copy_len(entries[s].name, name, name_len);
 
-            if (!write_block(lba, entries)) return false;
-            return true;
+            return write_block(lba, entries);
         }
-        // kalau sampai sini, blok ini penuh; cek blok berikutnya
     }
 
-    // 2) Semua blok yang ada penuh — coba alokasikan blok baru untuk direktori parent
+    // alok blok baru
     for (int i = 0; i < FS_MAX_DIRECT_PTRS; i++) {
         if (p.direct[i] != 0) continue;
 
         uint32_t new_lba;
         if (!alloc_block(&new_lba)) return false;
-        zero_block(new_lba);
 
-        // Inisialisasi blok direktori baru (semua kosong)
         struct Ext2DirEntry entries[ENTRIES_PER_BLOCK];
         memset_local(entries, 0, sizeof(entries));
 
-        // Simpan pointer blok ke inode parent
         p.direct[i] = new_lba;
         p.blocks   += 1;
         p.size     += FS_BLOCK_SIZE;
         if (!store_inode(parent_ino, &p)) return false;
 
-        // Tulis entri anak pada slot pertama
         entries[0].inode     = child_ino;
         entries[0].rec_len   = sizeof(struct Ext2DirEntry);
-        entries[0].name_len  = (uint8_t)strlen_local(name);
+        entries[0].name_len  = name_len;
         entries[0].file_type = file_type;
-        for (uint32_t k=0; k<FS_MAX_FILENAME; k++) entries[0].name[k] = 0;
-        strcpy_local(entries[0].name, name);
+        name_copy_len(entries[0].name, name, name_len);
 
-        if (!write_block(new_lba, entries)) return false;
-        return true;
+        return write_block(new_lba, entries);
     }
 
-    // 3) Tidak ada direct pointer yang kosong — parent tidak bisa menampung entri baru
     return false;
 }
+
 
 static bool dir_remove(uint32_t dir_ino, const char *name)
 {
@@ -604,6 +598,150 @@ bool initialize_filesystem_ext2(uint32_t total_blocks, uint32_t total_inodes) {
 /* =========================================================
  *  2.6: CRUD (path-based)
  * ========================================================= */
+// ====== Helpers by inode (tanpa path) ======
+static bool ext2_create_dir_at(uint32_t parent, const char *name, uint8_t name_len, uint32_t *out_child_ino) {
+    if (!name || name_len==0) return false;
+
+    struct Ext2Inode p; if (!load_inode(parent, &p)) return false;
+    if ((p.mode & EXT2_S_IFDIR) == 0) return false;
+
+    if (dir_find_entry(parent, name, name_len, 0,0,0) >= 0) return false;
+
+    uint32_t ino; if (!alloc_inode(&ino)) return false;
+
+    struct Ext2Inode di; memset_local(&di, 0, sizeof di);
+    di.mode        = EXT2_S_IFDIR;
+    di.links_count = 2;
+    di.size        = FS_BLOCK_SIZE;
+    di.blocks      = 1;
+
+    uint32_t lba;
+    if (!alloc_block(&lba)) { free_inode(ino); return false; }
+    di.direct[0] = lba;
+
+    if (!store_inode(ino, &di)) { free_block(lba); free_inode(ino); return false; }
+
+    // isi "." dan ".."
+    struct Ext2DirEntry ents[ENTRIES_PER_BLOCK];
+    memset_local(ents, 0, sizeof ents);
+    ents[0].inode=ino;     ents[0].rec_len=sizeof(struct Ext2DirEntry);
+    ents[0].name_len=1;    ents[0].file_type=EXT2_FT_DIR; strcpy_local(ents[0].name,".");
+    ents[1].inode=parent;  ents[1].rec_len=sizeof(struct Ext2DirEntry);
+    ents[1].name_len=2;    ents[1].file_type=EXT2_FT_DIR; strcpy_local(ents[1].name,"..");
+    if (!write_block(lba, ents)) { free_block(lba); free_inode(ino); return false; }
+
+    if (!dir_add(parent, ino, name, name_len, EXT2_FT_DIR)) {
+        free_block(lba); free_inode(ino); return false;
+    }
+
+    // update linkcount parent
+    p.links_count++;
+    if (!store_inode(parent, &p)) return false;
+
+    if (out_child_ino) *out_child_ino = ino;
+    return true;
+}
+
+static bool ext2_create_file_at(uint32_t parent, const char *name, uint8_t name_len, uint32_t *out_child_ino) {
+    if (!name || name_len==0) return false;
+
+    struct Ext2Inode p; if (!load_inode(parent, &p)) return false;
+    if ((p.mode & EXT2_S_IFDIR) == 0) return false;
+
+    if (dir_find_entry(parent, name, name_len, 0,0,0) >= 0) return false;
+
+    uint32_t ino; if (!alloc_inode(&ino)) return false;
+
+    struct Ext2Inode fi; memset_local(&fi, 0, sizeof fi);
+    fi.mode        = EXT2_S_IFREG;
+    fi.links_count = 1;
+    fi.size        = 0;
+    fi.blocks      = 0;
+
+    if (!store_inode(ino, &fi)) { free_inode(ino); return false; }
+    if (!dir_add(parent, ino, name, name_len, EXT2_FT_REG)) {
+        free_inode(ino); return false;
+    }
+
+    if (out_child_ino) *out_child_ino = ino;
+    return true;
+}
+
+// write by inode (direct pointers only)
+static bool ext2_write_file_inode(uint32_t ino, const void *buf, uint32_t size, uint32_t off) {
+    struct Ext2Inode fi;
+    if (!load_inode(ino, &fi)) return false;
+    if ((fi.mode & EXT2_S_IFREG) == 0) return false;
+
+    const uint8_t *src = (const uint8_t*)buf;
+    uint32_t end = off + size;
+    uint32_t pos = off;
+
+    while (pos < end) {
+        uint32_t bi  = pos / FS_BLOCK_SIZE;
+        uint32_t bo  = pos % FS_BLOCK_SIZE;
+        if (bi >= FS_MAX_DIRECT_PTRS) return false; // fail rapi bila > direct
+
+        if (fi.direct[bi] == 0) {
+            uint32_t lba;
+            if (!alloc_block(&lba)) return false;
+            fi.direct[bi] = lba;
+            fi.blocks++;
+            // zero block baru
+            zero_block(lba);
+        }
+
+        uint32_t lba = fi.direct[bi];
+        uint8_t blk[FS_BLOCK_SIZE];
+        if (!read_block(lba, blk)) return false;
+
+        uint32_t can  = FS_BLOCK_SIZE - bo;
+        uint32_t need = end - pos;
+        uint32_t n    = (need < can) ? need : can;
+        for (uint32_t i=0;i<n;i++) blk[bo+i] = src[pos - off + i];
+
+        if (!write_block(lba, blk)) return false;
+        pos += n;
+    }
+
+    if (pos > fi.size) fi.size = pos;   // gunakan 'pos' (jumlah byte yang benar-benar tertulis)
+    return store_inode(ino, &fi);
+}
+
+// read by inode
+static int ext2_read_file_inode(uint32_t ino, void *buf, uint32_t size, uint32_t off) {
+    struct Ext2Inode fi;
+    if (!load_inode(ino, &fi)) return -1;
+    if ((fi.mode & EXT2_S_IFREG) == 0) return -1;
+
+    if (off >= fi.size) return 0;
+    uint32_t remain = fi.size - off;
+    if (size > remain) size = remain;
+
+    uint8_t *dst = (uint8_t*)buf;
+    uint32_t end = off + size;
+    uint32_t pos = off;
+
+    while (pos < end) {
+        uint32_t bi  = pos / FS_BLOCK_SIZE;
+        uint32_t bo  = pos % FS_BLOCK_SIZE;
+        if (bi >= FS_MAX_DIRECT_PTRS) break;
+        if (fi.direct[bi] == 0) break;
+
+        uint32_t lba = fi.direct[bi];
+        uint8_t blk[FS_BLOCK_SIZE];
+        if (!read_block(lba, blk)) break;
+
+        uint32_t can  = FS_BLOCK_SIZE - bo;
+        uint32_t need = end - pos;
+        uint32_t n    = (need < can) ? need : can;
+        for (uint32_t i=0;i<n;i++) dst[pos - off + i] = blk[bo+i];
+
+        pos += n;
+    }
+    return (int)(pos - off);
+}
+
 bool ext2_create_dir(const char *path) {
     if (!path || path[0]!='/') return false;
     if (is_root_path(path)) return true;
@@ -641,7 +779,8 @@ bool ext2_create_dir(const char *path) {
 
     if (!write_block(lba, ents)) { free_block(lba); free_inode(ino); return false; }
 
-    if (!dir_add(parent, ino, base, EXT2_FT_DIR)) { free_block(lba); free_inode(ino); return false; }
+    uint8_t base_len = (uint8_t)strlen_local(base);
+    if (!dir_add(parent, ino, base, base_len, EXT2_FT_DIR)) { free_block(lba); free_inode(ino); return false; }
 
     p.links_count++;
     if (!store_inode(parent, &p)) return false;
@@ -670,7 +809,8 @@ bool ext2_create_file(const char *path) {
     fi.blocks      = 0;
 
     if (!store_inode(ino, &fi)) { free_inode(ino); return false; }
-    if (!dir_add(parent, ino, base, EXT2_FT_REG)) { free_inode(ino); return false; }
+    uint8_t base_len = (uint8_t)strlen_local(base);
+    if (!dir_add(parent, ino, base, base_len, EXT2_FT_REG)) { free_inode(ino); return false; }
     return true;
 }
 
@@ -848,54 +988,64 @@ static int build_abs_path(char *out, uint32_t outsz, uint32_t parent_ino, const 
 int32_t read(struct EXT2DriverRequest *req) {
     if (!req || !req->buf) return -1;
     if (!name_ok(req->name, req->name_len)) return -1;
-    if (!parent_is_dir(req->parent_inode)) return 4; // parent invalid
+    if (!parent_is_dir(req->parent_inode)) return 4;
 
-    char path[128];
-    if (!build_abs_path(path, sizeof(path), req->parent_inode, req->name, req->name_len)) return 4;
+    int child = dir_find_entry(req->parent_inode, req->name, req->name_len, 0,0,0);
+    if (child < 0) return 3;
 
-    int ino = resolve_path_to_inode(path);
-    if (ino < 0) return 3; // file tidak ditemukan
     struct Ext2Inode fi;
-    if (!load_inode((uint32_t)ino, &fi)) return -1;
-    if ((fi.mode & EXT2_S_IFREG) == 0) return 1; // bukan file
+    if (!load_inode((uint32_t)child, &fi)) return -1;
+    if ((fi.mode & EXT2_S_IFREG) == 0) return 1;
 
-    if (req->buffer_size < fi.size) return 2; // buffer kurang
+    if (req->buffer_size < fi.size) return 2;
 
-    int n = ext2_read_file(path, req->buf, fi.size, 0);
+    int n = ext2_read_file_inode((uint32_t)child, req->buf, fi.size, 0);
     if (n < 0) return -1;
     return 0;
 }
+
 
 /* READ DIRECTORY */
 int32_t read_directory(struct EXT2DriverRequest *req) {
     if (!req || !req->buf) return -1;
     if (req->name_len != 0 && !name_ok(req->name, req->name_len)) return -1;
-    if (!parent_is_dir(req->parent_inode)) return 4; // parent invalid
+    if (!parent_is_dir(req->parent_inode)) return 4;
 
     uint32_t dir_ino = req->parent_inode;
+
+    // kalau ada nama anak, resolve inode anak dari parent
     if (req->name_len > 0) {
-        char path[128];
-        if (!build_abs_path(path, sizeof(path), req->parent_inode, req->name, req->name_len)) return 4;
-        int ino = resolve_path_to_inode(path);
-        if (ino < 0) return 3; // folder tidak ditemukan
-        dir_ino = (uint32_t)ino;
+        int child = dir_find_entry(req->parent_inode, req->name, req->name_len, 0,0,0);
+        if (child < 0) return 3;
+        dir_ino = (uint32_t)child;
     }
 
     struct Ext2Inode di;
     if (!load_inode(dir_ino, &di)) return -1;
-    if ((di.mode & EXT2_S_IFDIR) == 0) return 1; // bukan folder
+    if ((di.mode & EXT2_S_IFDIR) == 0) return 1;
 
-    uint32_t max_entries = req->buffer_size / sizeof(struct Ext2DirEntry);
-    uint32_t written = 0;
-
-    for (int i=0;i<FS_MAX_DIRECT_PTRS && written < max_entries; i++) {
+    // 2-pass: hitung dulu jumlah entri -> cek buffer -> salin
+    uint32_t total = 0;
+    for (int i=0;i<FS_MAX_DIRECT_PTRS;i++) {
         uint32_t lba = di.direct[i];
         if (!lba) continue;
-        struct Ext2DirEntry block_entries[ENTRIES_PER_BLOCK];
-        if (!read_block(lba, block_entries)) return -1;
-        for (uint32_t s=0; s<ENTRIES_PER_BLOCK && written < max_entries; s++) {
-            if (block_entries[s].inode == 0) continue;
-            ((struct Ext2DirEntry*)req->buf)[written++] = block_entries[s];
+        struct Ext2DirEntry e[ENTRIES_PER_BLOCK];
+        if (!read_block(lba, e)) return -1;
+        for (uint32_t s=0;s<ENTRIES_PER_BLOCK;s++) if (e[s].inode != 0) total++;
+    }
+
+    uint32_t max_entries = req->buffer_size / sizeof(struct Ext2DirEntry);
+    if (total > max_entries) return 2; // buffer kurang
+
+    uint32_t w = 0;
+    for (int i=0;i<FS_MAX_DIRECT_PTRS;i++) {
+        uint32_t lba = di.direct[i];
+        if (!lba) continue;
+        struct Ext2DirEntry e[ENTRIES_PER_BLOCK];
+        if (!read_block(lba, e)) return -1;
+        for (uint32_t s=0;s<ENTRIES_PER_BLOCK;s++) {
+            if (e[s].inode == 0) continue;
+            ((struct Ext2DirEntry*)req->buf)[w++] = e[s];
         }
     }
     return 0;
@@ -906,48 +1056,76 @@ int32_t write(struct EXT2DriverRequest *req) {
     if (!req) return -1;
     if (!name_ok(req->name, req->name_len)) return -1;
     if (is_dot_or_dotdot(req->name, req->name_len)) return 1;
-    if (!parent_is_dir(req->parent_inode)) return 4; // parent invalid
+    if (!parent_is_dir(req->parent_inode)) return 4;
 
-    char path[128];
-    if (!build_abs_path(path, sizeof(path), req->parent_inode, req->name, req->name_len)) return 4;
-
-    int ino_exist = resolve_path_to_inode(path);
-    if (ino_exist >= 0) return 1; // nama sudah ada
-
+    // sudah ada?
+    int child = dir_find_entry(req->parent_inode, req->name, req->name_len, 0,0,0);
     if (req->is_directory) {
-        if (!ext2_create_dir(path)) return -1;
+        if (child >= 0) return 1; // EEXIST
+        uint32_t ino_new;
+        if (!ext2_create_dir_at(req->parent_inode, req->name, req->name_len, &ino_new)) return -1;
         return 0;
     } else {
-        if (!ext2_create_file(path)) return -1;
+        if (child < 0) {
+            uint32_t ino_new;
+            if (!ext2_create_file_at(req->parent_inode, req->name, req->name_len, &ino_new)) return -1;
+            child = (int)ino_new;
+        } else {
+            // pastikan bukan direktori
+            struct Ext2Inode n;
+            if (!load_inode((uint32_t)child, &n)) return -1;
+            if ((n.mode & EXT2_S_IFREG) == 0) return 1;
+        }
         if (req->buffer_size > 0 && req->buf) {
-            if (!ext2_write_file(path, req->buf, req->buffer_size, 0)) return -1;
+            if (!ext2_write_file_inode((uint32_t)child, req->buf, req->buffer_size, 0)) return -1;
         }
         return 0;
     }
 }
+
 
 /* DELETE */
 int32_t delete(struct EXT2DriverRequest *req) {
     if (!req) return -1;
     if (!name_ok(req->name, req->name_len)) return -1;
     if (is_dot_or_dotdot(req->name, req->name_len)) return 1;
-    if (!parent_is_dir(req->parent_inode)) return 4; // parent invalid
+    if (!parent_is_dir(req->parent_inode)) return 4;
 
-    char path[128];
-    if (!build_abs_path(path, sizeof(path), req->parent_inode, req->name, req->name_len)) return 4;
-
-    int ino = resolve_path_to_inode(path);
-    if (ino < 0) return 3; // entry tidak ditemukan
+    uint32_t lba_slot, slot_idx; struct Ext2DirEntry ent;
+    int ino = dir_find_entry(req->parent_inode, req->name, req->name_len, &lba_slot, &slot_idx, &ent);
+    if (ino < 0) return 3;
 
     struct Ext2Inode node;
     if (!load_inode((uint32_t)ino, &node)) return -1;
 
     if (node.mode & EXT2_S_IFDIR) {
-        if (!dir_is_empty((uint32_t)ino)) return 2; // folder tidak kosong
+        if (!dir_is_empty((uint32_t)ino)) return 2; // tak kosong
     }
-    if (!ext2_delete(path)) return -1;
+
+    // free semua blok data
+    for (int i=0;i<FS_MAX_DIRECT_PTRS;i++) {
+        if (node.direct[i]) { free_block(node.direct[i]); node.direct[i]=0; }
+    }
+    node.size = 0; node.blocks = 0;
+    store_inode((uint32_t)ino, &node);
+
+    // hapus entry dari parent
+    if (!dir_remove(req->parent_inode, req->name)) return -1;
+
+    // inode free
+    if (!free_inode((uint32_t)ino)) return -1;
+
+    // kalau yang dihapus folder, kurangi linkcount parent
+    if (node.mode & EXT2_S_IFDIR) {
+        struct Ext2Inode p;
+        if (load_inode(req->parent_inode, &p)) {
+            if (p.links_count) p.links_count--;
+            store_inode(req->parent_inode, &p);
+        }
+    }
     return 0;
 }
+
 
 /* static assert: superblock harus 512B */
 typedef char _static_assert_sb_size[(sizeof(struct Ext2Superblock) == FS_BLOCK_SIZE) ? 1 : -1];
