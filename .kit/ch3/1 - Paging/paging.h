@@ -25,14 +25,8 @@ extern struct PageDirectory _paging_kernel_page_directory;
  */
 struct PageDirectoryEntryFlag
 {
-    uint8_t present_bit : 1;       // bit 0  — Present
-    uint8_t write_bit : 1;         // bit 1  — Read/Write
-    uint8_t user_bit : 1;          // bit 2  — User/Supervisor
-    uint8_t write_through : 1;     // bit 3  — Page-level write-through
-    uint8_t cache_disabled : 1;    // bit 4  — Page-level cache disable
-    uint8_t accessed : 1;          // bit 5  — Accessed
-    uint8_t dirty : 1;             // bit 6  — Dirty (for 4 MB pages)
-    uint8_t use_pagesize_4_mb : 1; // bit 7  — Page Size (1 = 4 MB)
+    uint8_t present_bit : 1;
+    // TODO : Continue. Note: Only 8-bit flags
 } __attribute__((packed));
 
 /**
@@ -51,11 +45,8 @@ struct PageDirectoryEntryFlag
 struct PageDirectoryEntry
 {
     struct PageDirectoryEntryFlag flag;
-    uint16_t global_page : 1;    // bit 8  — Global page
-    uint16_t ignored_1 : 3;      // bits 9-11 — Ignored/available
-    uint16_t pat_bit : 1;        // bit 12 — PAT (Page Attribute Table)
-    uint16_t reserved_1 : 9;     // bits 13-21 — Reserved (must be 0)
-    uint16_t lower_address : 10; // bits 31-22 — Page frame base address
+    uint16_t global_page : 1;
+    // TODO : Continue, Use uint16_t + bitfield here, Do not use uint8_t
 } __attribute__((packed));
 
 /**
@@ -70,7 +61,7 @@ struct PageDirectoryEntry
  */
 struct PageDirectory
 {
-    volatile struct PageDirectoryEntry table[PAGE_ENTRY_COUNT];
+    // TODO : Implement
 } __attribute__((packed));
 
 /**
@@ -83,6 +74,7 @@ struct PageManagerState
 {
     bool page_frame_map[PAGE_FRAME_MAX_COUNT];
     uint32_t free_page_frame_count;
+    // TODO: Add if needed ...
 } __attribute__((packed));
 
 /**
