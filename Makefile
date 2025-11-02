@@ -11,7 +11,7 @@ GRUB := $(ISO)/boot/grub
 
 # ==== FLAGS
 CFLAGS := -m32 -ffreestanding -fshort-wchar -g -nostdlib -fno-builtin -fno-stack-protector \
-          -nostartfiles -nodefaultlibs -Wall -Wextra -Werror -Isrc
+          -nostartfiles -nodefaultlibs -Wall -Wextra -Werror -Isrc -Iheader
 AFLAGS := -f elf32 -g -F dwarf
 LFLAGS := -m elf_i386 -T $(SRC)/linker.ld
 
@@ -33,6 +33,7 @@ OBJS := \
 	$(BIN)/keyboard.o \
 	$(BIN)/driver/disk.o \
 	$(BIN)/filesystem/ext2.o \
+	$(BIN)/memory/paging.o
 
 # ==== PHONY
 .PHONY: build just-build run iso clean dirs disk
@@ -108,6 +109,10 @@ $(BIN)/filesystem/ext2.o: CFLAGS += -Wno-unused-function -Wno-unused-parameter -
 $(BIN)/filesystem/ext2.o: $(SRC)/filesystem/ext2.c | dirs
 	$(CC) $(CFLAGS) -c $< -o $@
 
+# === Memory Management
+$(BIN)/memory/paging.o: $(SRC)/memory/paging.c | dirs
+	$(CC) $(CFLAGS) -c $< -o $@
+
 # Pastikan semua folder ada
 dirs:
 	@mkdir -p $(BIN) \
@@ -115,6 +120,7 @@ dirs:
 	         $(BIN)/text \
 	         $(BIN)/driver \
 	         $(BIN)/filesystem \
+	         $(BIN)/memory \
 	         $(ISO)/boot \
 	         $(GRUB)
 
