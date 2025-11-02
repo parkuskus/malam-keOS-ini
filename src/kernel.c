@@ -268,7 +268,9 @@ void kernel_setup(void)
     // 5) Jalankan uji spesifikasi 2.6
     // fs_spec_checks(&row, &col);
 
-    // 7) Testing Paging
+    // 6) Testing Paging
+    /*
+
     fb_puts(&row, &col, "Paging test start...\n", 0x0F);
 
     // 🔹 Test 1: cek apakah paging allocate check berfungsi
@@ -290,8 +292,9 @@ void kernel_setup(void)
         fb_puts(&row, &col, "[FAIL] paging_free_user_page_frame()\n", 0x0C);
 
     fb_puts(&row, &col, "Paging test done.\n\n", 0x0F);
+    */
 
-    // 6) Masuk loop keyboard
+    // 8) Masuk loop keyboard
     fb_puts(&row, &col, ">> Ready. Ketik di sini...\n", 0x07);
     framebuffer_set_cursor(row, col);
     while (true)
