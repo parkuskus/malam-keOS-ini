@@ -9,58 +9,72 @@
 #include "header/interrupt.h"
 #include "header/keyboard.h"
 #include "header/filesystem/ext2.h"
+#include "header/memory/paging.h"
 
-extern void load_gdt(struct GDTR*);
+extern void load_gdt(struct GDTR *);
 
 // ==== VGA text-mode constants ====
-#define VGA_ADDR   ((volatile uint16_t*)0xB8000)
-#define VGA_COLS   80
-#define VGA_ROWS   25
+#define VGA_ADDR ((volatile uint16_t *)0xB8000)
+#define VGA_COLS 80
+#define VGA_ROWS 25
 
 // attr default kalau mau ngebersihin baris (putih di atas hitam)
 #define ATTR_DEFAULT 0x0F
 
-static inline void fb_scroll_up(uint8_t lines) {
-    if (lines == 0) return;
-    if (lines > VGA_ROWS) lines = VGA_ROWS;
+static inline void fb_scroll_up(uint8_t lines)
+{
+    if (lines == 0)
+        return;
+    if (lines > VGA_ROWS)
+        lines = VGA_ROWS;
 
     volatile uint16_t *vram = VGA_ADDR;
-    uint32_t keep = (VGA_ROWS - lines) * VGA_COLS;   // jumlah sel yang “tetap”
+    uint32_t keep = (VGA_ROWS - lines) * VGA_COLS; // jumlah sel yang “tetap”
 
     // geser blok atas: copy dari baris `lines` ke baris 0
-    for (uint32_t i = 0; i < keep; i++) {
+    for (uint32_t i = 0; i < keep; i++)
+    {
         vram[i] = vram[i + (uint32_t)lines * VGA_COLS];
     }
 
     // kosongkan baris terbawah yang baru
     uint16_t blank = ((uint16_t)ATTR_DEFAULT << 8) | (uint8_t)' ';
-    for (uint32_t i = keep; i < (uint32_t)VGA_ROWS * VGA_COLS; i++) {
+    for (uint32_t i = keep; i < (uint32_t)VGA_ROWS * VGA_COLS; i++)
+    {
         vram[i] = blank;
     }
 }
 
 // ==== helper tulis teks ke framebuffer ====
-static void fb_puts(uint8_t *r, uint8_t *c, const char *s, uint8_t attr) {
-    while (*s) {
+static void fb_puts(uint8_t *r, uint8_t *c, const char *s, uint8_t attr)
+{
+    while (*s)
+    {
         char ch = *s++;
-        if (ch == '\n') {
-            *c = 0;          // <- penting: reset ke kolom 0
+        if (ch == '\n')
+        {
+            *c = 0; // <- penting: reset ke kolom 0
             (*r)++;
-        } else {
+        }
+        else
+        {
             framebuffer_write(*r, *c, ch, attr, 0x00);
-            if (++(*c) >= VGA_COLS) { *c = 0; (*r)++; }
+            if (++(*c) >= VGA_COLS)
+            {
+                *c = 0;
+                (*r)++;
+            }
         }
 
         // SCROLL bila melewati layar
-        if (*r >= VGA_ROWS) {
+        if (*r >= VGA_ROWS)
+        {
             fb_scroll_up(1);
             *r = VGA_ROWS - 1;
         }
     }
     framebuffer_set_cursor(*r, *c);
 }
-
-
 
 // ===== helper: cari inode anak bernama `name` di dalam direktori `parent_ino`
 // static bool find_child_inode(uint32_t parent_ino, const char *name, uint8_t name_len, uint32_t *out_ino) {
@@ -214,7 +228,9 @@ static void fb_puts(uint8_t *r, uint8_t *c, const char *s, uint8_t attr) {
 //     fb_puts(row,col,"[spec] end\n\n",0x0B);
 // }
 
-void kernel_setup(void) {
+void kernel_setup(void)
+{
+
     // 0) GDT
     gdt_init();
     load_gdt(&_gdt_gdtr);
@@ -230,15 +246,18 @@ void kernel_setup(void) {
 
     // 3) Keyboard (unmask IRQ1)
     keyboard_init();
-    __asm__ volatile ("sti");
+    __asm__ volatile("sti");
     fb_puts(&row, &col, "[kbd] init OK\n", 0x0A);
 
     // 4) Filesystem: mount atau format+mount
     const uint32_t FS_TOTAL_BLOCKS = 32768u; // 16MiB
     const uint32_t FS_TOTAL_INODES = 1024u;
-    if (ext2_mount()) {
+    if (ext2_mount())
+    {
         fb_puts(&row, &col, "[fs] mount OK\n", 0x0A);
-    } else {
+    }
+    else
+    {
         fb_puts(&row, &col, "[fs] mount not found, formatting...\n", 0x0E);
         if (initialize_filesystem_ext2(FS_TOTAL_BLOCKS, FS_TOTAL_INODES))
             fb_puts(&row, &col, "[fs] format + mount OK\n", 0x0A);
@@ -249,31 +268,78 @@ void kernel_setup(void) {
     // 5) Jalankan uji spesifikasi 2.6
     // fs_spec_checks(&row, &col);
 
-    // 6) Masuk loop keyboard
+    // 6) Testing Paging
+    /*
+
+    fb_puts(&row, &col, "Paging test start...\n", 0x0F);
+
+    // 🔹 Test 1: cek apakah paging allocate check berfungsi
+    if (paging_allocate_check(4 * 1024 * 1024)) // 4 MiB
+        fb_puts(&row, &col, "[OK] paging_allocate_check()\n", 0x0A);
+    else
+        fb_puts(&row, &col, "[FAIL] paging_allocate_check()\n", 0x0C);
+
+    // 🔹 Test 2: alokasikan satu page frame user
+    if (paging_allocate_user_page_frame(&_paging_kernel_page_directory, (void *)0x400000))
+        fb_puts(&row, &col, "[OK] paging_allocate_user_page_frame()\n", 0x0A);
+    else
+        fb_puts(&row, &col, "[FAIL] paging_allocate_user_page_frame()\n", 0x0C);
+
+    // 🔹 Test 3: bebaskan page frame user
+    if (paging_free_user_page_frame(&_paging_kernel_page_directory, (void *)0x400000))
+        fb_puts(&row, &col, "[OK] paging_free_user_page_frame()\n", 0x0A);
+    else
+        fb_puts(&row, &col, "[FAIL] paging_free_user_page_frame()\n", 0x0C);
+
+    fb_puts(&row, &col, "Paging test done.\n\n", 0x0F);
+    */
+
+    // 8) Masuk loop keyboard
     fb_puts(&row, &col, ">> Ready. Ketik di sini...\n", 0x07);
     framebuffer_set_cursor(row, col);
-    while (true) {
+    while (true)
+    {
         char ch;
-        if (keyboard_read_char(&ch)) {
-            if (ch == '\n') {
-                row++; col = 0;
-            } else if (ch == '\b') {
-                if (col > 0) {
+        if (keyboard_read_char(&ch))
+        {
+            if (ch == '\n')
+            {
+                row++;
+                col = 0;
+            }
+            else if (ch == '\b')
+            {
+                if (col > 0)
+                {
                     col--;
                     framebuffer_write(row, col, ' ', 0x0F, 0x00);
                 }
-            } else if (ch == '\t') {
-                for (int i = 0; i < 4; i++) {
+            }
+            else if (ch == '\t')
+            {
+                for (int i = 0; i < 4; i++)
+                {
                     framebuffer_write(row, col, ' ', 0x0F, 0x00);
-                    if (++col >= VGA_COLS) { col = 0; row++; }
+                    if (++col >= VGA_COLS)
+                    {
+                        col = 0;
+                        row++;
+                    }
                 }
-            } else {
+            }
+            else
+            {
                 framebuffer_write(row, col, ch, 0x0F, 0x00);
-                if (++col >= VGA_COLS) { col = 0; row++; }
+                if (++col >= VGA_COLS)
+                {
+                    col = 0;
+                    row++;
+                }
             }
 
             // SCROLL jika perlu
-            if (row >= VGA_ROWS) {
+            if (row >= VGA_ROWS)
+            {
                 fb_scroll_up(1);
                 row = VGA_ROWS - 1;
             }
