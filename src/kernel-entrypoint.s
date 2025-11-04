@@ -1,6 +1,7 @@
 global loader                        ; the entry symbol for ELF
 global load_gdt                      ; load GDT table
 global set_tss_register              ; set tss register to GDT entry
+global kernel_execute_user_program   ; execute initial user program from kernel
 extern kernel_setup                  ; kernel C entrypoint
 extern _paging_kernel_page_directory ; kernel page directory
 
@@ -80,8 +81,57 @@ flush_cs:
     ret
 
 
+; ------------------------------------------------------------------------
+; kernel_execute_user_program
+;   Entry: first argument (virtual_addr) is at [esp+4] (cdecl)
+;   Behavior:
+;     - prepare DS/ES/FS/GS to user data selector (0x23)
+;     - prepare stack for iret: push SS, ESP, EFLAGS, CS, EIP
+;     - iret to transfer to ring 3
+;   NOTE: caller must have already mapped user code & stack pages (paging),
+;         and GDT/TSS must be installed/ltr beforehand.
+; ------------------------------------------------------------------------
+kernel_execute_user_program:
+    cli                         ; disable interrupts during transition
+
+    ; set DS/ES/FS/GS to user-data selector (0x20 | 3 = 0x23)
+    mov  eax, 0x20 | 0x3
+    mov  ds, ax
+    mov  es, ax
+    mov  fs, ax
+    mov  gs, ax
+
+    ; get virtual_addr argument (first arg at [esp+4])
+    mov  ecx, [esp+4]            ; ecx = virtual_addr (entry point)
+
+    ; push SS (user data selector)
+    push eax                     ; push 0x23 as SS
+
+    ; compute user ESP = virtual_addr + 4MiB - 4  (top of user region)
+    mov  eax, ecx
+    add  eax, 0x400000 - 4       ; 0x3FFFFC
+    push eax                     ; push user ESP
+
+    ; push EFLAGS, but ensure IF=1 for user (so user starts with interrupts enabled)
+    pushf
+    pop   eax
+    or    eax, 0x200             ; set IF bit
+    push  eax
+
+    ; push CS (user code selector 0x18 | 3 = 0x1B)
+    mov  eax, 0x18 | 0x3
+    push eax
+
+    ; push EIP (entry point)
+    mov  eax, ecx
+    push eax
+
+    iret
+
+; ------------------------------------------------------------------------
+; set_tss_register: load task register with TSS selector (0x28)
+; ------------------------------------------------------------------------
 set_tss_register:
     mov ax, 0x28 | 0 ; GDT TSS Selector, ring 0
     ltr ax
     ret
-

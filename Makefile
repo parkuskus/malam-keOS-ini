@@ -36,7 +36,7 @@ OBJS := \
 	$(BIN)/memory/paging.o
 
 # ==== PHONY
-.PHONY: build just-build run iso clean dirs disk
+.PHONY: build just-build run iso clean dirs disk inserter user-shell insert-shell
 
 # VSCode biasanya panggil "build". Ini akan build & RUN qemu.
 build: run
@@ -45,11 +45,11 @@ build: run
 just-build: iso
 	@echo "Build selesai: $(ISO_FILE)"
 
-# Jalankan QEMU (CD-ROM untuk boot, plus HDD untuk driver ATA PIO)
+# Jalankan QEMU
 run: iso disk
 	qemu-system-i386 -cdrom $(ISO_FILE) -drive file=$(strip $(DISK_IMG)),format=raw,if=ide,media=disk
 
-# Buat ISO bootable (GRUB legacy, sesuai spek)
+# Buat ISO bootable
 iso: $(KERNEL_ELF) $(SRC)/menu.lst other/grub1 | dirs
 	cp $(BIN)/kernel    $(ISO)/boot/
 	cp other/grub1     $(GRUB)/
@@ -72,48 +72,17 @@ $(KERNEL_ELF): $(OBJS) | dirs
 	$(LD) $(LFLAGS) $(OBJS) -o $(KERNEL_ELF)
 	@echo "✔ Linked -> $(KERNEL_ELF)"
 
-# ==== Compile & Assemble
-$(BIN)/kernel.o: $(SRC)/kernel.c | dirs
+# ==== Compile & Assemble rules
+$(BIN)/%.o: $(SRC)/%.c | dirs
 	$(CC) $(CFLAGS) -c $< -o $@
 
-$(BIN)/kernel-entrypoint.o: $(SRC)/kernel-entrypoint.s | dirs
+$(BIN)/%.o: $(SRC)/%.s | dirs
 	$(AS) $(AFLAGS) $< -o $@
 
-$(BIN)/cpu/gdt.o: $(SRC)/cpu/gdt.c | dirs
-	$(CC) $(CFLAGS) -c $< -o $@
-
-$(BIN)/cpu/portio.o: $(SRC)/cpu/portio.c | dirs
-	$(CC) $(CFLAGS) -c $< -o $@
-
-$(BIN)/text/framebuffer.o: $(SRC)/text/framebuffer.c | dirs
-	$(CC) $(CFLAGS) -c $< -o $@
-
-$(BIN)/idt.o: $(SRC)/idt.c | dirs
-	$(CC) $(CFLAGS) -c $< -o $@
-
-$(BIN)/interrupt.o: $(SRC)/interrupt.c | dirs
-	$(CC) $(CFLAGS) -c $< -o $@
-
-$(BIN)/intsetup.o: $(SRC)/intsetup.s | dirs
-	$(AS) $(AFLAGS) $< -o $@
-
-$(BIN)/keyboard.o: $(SRC)/keyboard.c | dirs
-	$(CC) $(CFLAGS) -c $< -o $@
-
-# === Disk driver
-$(BIN)/driver/disk.o: $(SRC)/driver/disk.c | dirs
-	$(CC) $(CFLAGS) -c $< -o $@
-
-# === Filesystem (relax warning hanya untuk file ini)
+# === khusus ext2: relax warning
 $(BIN)/filesystem/ext2.o: CFLAGS += -Wno-unused-function -Wno-unused-parameter -Wno-error=unused-function -Wno-error=unused-parameter
-$(BIN)/filesystem/ext2.o: $(SRC)/filesystem/ext2.c | dirs
-	$(CC) $(CFLAGS) -c $< -o $@
 
-# === Memory Management
-$(BIN)/memory/paging.o: $(SRC)/memory/paging.c | dirs
-	$(CC) $(CFLAGS) -c $< -o $@
-
-# Pastikan semua folder ada
+# ==== Pastikan semua folder ada
 dirs:
 	@mkdir -p $(BIN) \
 	         $(BIN)/cpu \
@@ -121,25 +90,46 @@ dirs:
 	         $(BIN)/driver \
 	         $(BIN)/filesystem \
 	         $(BIN)/memory \
+	         $(BIN)/user-mode \
+	         $(BIN)/user-program \
 	         $(ISO)/boot \
 	         $(GRUB)
 
-# Buat disk image 16 MiB kalau belum ada (untuk test driver disk)
+# ==== Build Inserter (untuk host, bukan kernel)
+inserter:
+	@$(CC) -Wno-builtin-declaration-mismatch -g -Isrc -Iheader \
+		src/stdlib/string.c \
+		src/filesystem/ext2.c \
+		src/user-mode/external-inserter.c \
+		-o bin/inserter
+	@echo "✔ Inserter build selesai -> bin/inserter"
+
+# ==== Build simple user program (shell)
+user-shell:
+	@$(AS) $(AFLAGS) src/user-program/crt0.s -o crt0.o
+	@$(CC) -m32 -ffreestanding -nostdlib -fno-pie -c src/user-program/user-shell.c -o user-shell.o
+	@$(LD) -T src/user-program/user-linker.ld -m elf_i386 --oformat=binary \
+		crt0.o user-shell.o -o bin/shell
+	@echo "✔ Linked -> bin/shell (flat binary user program)"
+	@size --target=binary bin/shell
+	@rm -f *.o
+
+# ==== Insert shell ke dalam filesystem (EXT2)
+insert-shell: inserter user-shell disk
+	@echo "Inserting shell into root directory..."
+	@cd bin && ./inserter shell 2 disk.img
+	@echo "✔ Done writing image: bin/disk.img"
+
+# ==== Disk image (otomatis dibuat jika belum ada)
 disk: $(DISK_IMG)
 
 $(DISK_IMG):
 	@if [ ! -f $(DISK_IMG) ]; then \
-	  echo "Membuat $(DISK_IMG) (16 MiB)"; \
-	  if command -v dd >/dev/null 2>&1; then \
-	    dd if=/dev/zero of=$(DISK_IMG) bs=1M count=16 >/dev/null 2>&1; \
-	  elif command -v fsutil >/dev/null 2>&1; then \
-	    fsutil file createnew $(DISK_IMG) 16777216 >/dev/null 2>&1; \
-	  else \
-	    echo "WARNING: dd/fsutil tidak ditemukan. Buat manual: dd if=/dev/zero of=$(DISK_IMG) bs=1M count=16"; \
-	  fi; \
+	  echo "Membuat $(DISK_IMG) (16 MiB)..."; \
+	  dd if=/dev/zero of=$(DISK_IMG) bs=1M count=16 >/dev/null 2>&1; \
 	fi
 
-# Bersih-bersih
+# ==== Bersih-bersih
 clean:
 	rm -rf $(BIN)/*
 	@echo "Clean"
