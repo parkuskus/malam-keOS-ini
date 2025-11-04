@@ -273,19 +273,19 @@ void kernel_setup(void)
 
     fb_puts(&row, &col, "Paging test start...\n", 0x0F);
 
-    // 🔹 Test 1: cek apakah paging allocate check berfungsi
+    // Test 1: cek apakah paging allocate check berfungsi
     if (paging_allocate_check(4 * 1024 * 1024)) // 4 MiB
         fb_puts(&row, &col, "[OK] paging_allocate_check()\n", 0x0A);
     else
         fb_puts(&row, &col, "[FAIL] paging_allocate_check()\n", 0x0C);
 
-    // 🔹 Test 2: alokasikan satu page frame user
+    // Test 2: alokasikan satu page frame user
     if (paging_allocate_user_page_frame(&_paging_kernel_page_directory, (void *)0x400000))
         fb_puts(&row, &col, "[OK] paging_allocate_user_page_frame()\n", 0x0A);
     else
         fb_puts(&row, &col, "[FAIL] paging_allocate_user_page_frame()\n", 0x0C);
 
-    // 🔹 Test 3: bebaskan page frame user
+    // Test 3: bebaskan page frame user
     if (paging_free_user_page_frame(&_paging_kernel_page_directory, (void *)0x400000))
         fb_puts(&row, &col, "[OK] paging_free_user_page_frame()\n", 0x0A);
     else
