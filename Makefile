@@ -103,6 +103,21 @@ inserter:
 		-o bin/inserter
 	@echo "✔ Inserter build selesai -> bin/inserter"
 
+# ==== Build simple user program (shell)
+user-shell:
+	@$(AS) $(AFLAGS) src/user-program/crt0.s -o crt0.o
+	@$(CC) -m32 -ffreestanding -nostdlib -fno-pie -c src/user-program/user-shell.c -o user-shell.o
+	@$(LD) -T src/user-program/user-linker.ld -m elf_i386 --oformat=binary \
+		crt0.o user-shell.o -o bin/shell
+	@echo "✔ Linked -> bin/shell (flat binary user program)"
+	@size --target=binary bin/shell
+	@rm -f *.o
+
+# ==== Insert shell ke dalam filesystem
+insert-shell: inserter user-shell
+	@echo "Inserting shell into root directory..."
+	@cd bin; ./inserter shell 2 disk.img
+
 
 # ==== Disk image
 disk: $(DISK_IMG)
