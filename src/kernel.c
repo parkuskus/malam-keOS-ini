@@ -294,7 +294,7 @@ void kernel_setup(void)
     fb_puts(&row, &col, "Paging test done.\n\n", 0x0F);
     */
 
-    // 8) Masuk loop keyboard
+    // 7) Masuk loop keyboard
     fb_puts(&row, &col, ">> Ready. Ketik di sini...\n", 0x07);
     framebuffer_set_cursor(row, col);
     while (true)
