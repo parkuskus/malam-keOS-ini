@@ -36,7 +36,7 @@ OBJS := \
 	$(BIN)/memory/paging.o
 
 # ==== PHONY
-.PHONY: build just-build run iso clean dirs disk inserter
+.PHONY: build just-build run iso clean dirs disk inserter user-shell insert-shell
 
 # VSCode biasanya panggil "build". Ini akan build & RUN qemu.
 build: run
@@ -82,7 +82,7 @@ $(BIN)/%.o: $(SRC)/%.s | dirs
 # === khusus ext2: relax warning
 $(BIN)/filesystem/ext2.o: CFLAGS += -Wno-unused-function -Wno-unused-parameter -Wno-error=unused-function -Wno-error=unused-parameter
 
-# Pastikan semua folder ada
+# ==== Pastikan semua folder ada
 dirs:
 	@mkdir -p $(BIN) \
 	         $(BIN)/cpu \
@@ -91,10 +91,11 @@ dirs:
 	         $(BIN)/filesystem \
 	         $(BIN)/memory \
 	         $(BIN)/user-mode \
+	         $(BIN)/user-program \
 	         $(ISO)/boot \
 	         $(GRUB)
 
-# ==== Build Inserter (sesuai gaya dari kit)
+# ==== Build Inserter (untuk host, bukan kernel)
 inserter:
 	@$(CC) -Wno-builtin-declaration-mismatch -g -Isrc -Iheader \
 		src/stdlib/string.c \
@@ -113,28 +114,22 @@ user-shell:
 	@size --target=binary bin/shell
 	@rm -f *.o
 
-# ==== Insert shell ke dalam filesystem
-insert-shell: inserter user-shell
+# ==== Insert shell ke dalam filesystem (EXT2)
+insert-shell: inserter user-shell disk
 	@echo "Inserting shell into root directory..."
-	@cd bin; ./inserter shell 2 disk.img
+	@cd bin && ./inserter shell 2 disk.img
+	@echo "✔ Done writing image: bin/disk.img"
 
-
-# ==== Disk image
+# ==== Disk image (otomatis dibuat jika belum ada)
 disk: $(DISK_IMG)
 
 $(DISK_IMG):
 	@if [ ! -f $(DISK_IMG) ]; then \
-	  echo "Membuat $(DISK_IMG) (16 MiB)"; \
-	  if command -v dd >/dev/null 2>&1; then \
-	    dd if=/dev/zero of=$(DISK_IMG) bs=1M count=16 >/dev/null 2>&1; \
-	  elif command -v fsutil >/dev/null 2>&1; then \
-	    fsutil file createnew $(DISK_IMG) 16777216 >/dev/null 2>&1; \
-	  else \
-	    echo "WARNING: dd/fsutil tidak ditemukan. Buat manual: dd if=/dev/zero of=$(DISK_IMG) bs=1M count=16"; \
-	  fi; \
+	  echo "Membuat $(DISK_IMG) (16 MiB)..."; \
+	  dd if=/dev/zero of=$(DISK_IMG) bs=1M count=16 >/dev/null 2>&1; \
 	fi
 
-# Bersih-bersih
+# ==== Bersih-bersih
 clean:
 	rm -rf $(BIN)/*
 	@echo "Clean"

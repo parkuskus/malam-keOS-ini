@@ -230,7 +230,6 @@ static void fb_puts(uint8_t *r, uint8_t *c, const char *s, uint8_t attr)
 
 void kernel_setup(void)
 {
-
     // 0) GDT
     gdt_init();
     load_gdt(&_gdt_gdtr);
@@ -268,24 +267,19 @@ void kernel_setup(void)
     // 5) Jalankan uji spesifikasi 2.6
     // fs_spec_checks(&row, &col);
 
-    // 6) Testing Paging
+    // 6) (Optional) Testing Paging
     /*
-
     fb_puts(&row, &col, "Paging test start...\n", 0x0F);
-
-    // Test 1: cek apakah paging allocate check berfungsi
-    if (paging_allocate_check(4 * 1024 * 1024)) // 4 MiB
+    if (paging_allocate_check(4 * 1024 * 1024))
         fb_puts(&row, &col, "[OK] paging_allocate_check()\n", 0x0A);
     else
         fb_puts(&row, &col, "[FAIL] paging_allocate_check()\n", 0x0C);
 
-    // Test 2: alokasikan satu page frame user
     if (paging_allocate_user_page_frame(&_paging_kernel_page_directory, (void *)0x400000))
         fb_puts(&row, &col, "[OK] paging_allocate_user_page_frame()\n", 0x0A);
     else
         fb_puts(&row, &col, "[FAIL] paging_allocate_user_page_frame()\n", 0x0C);
 
-    // Test 3: bebaskan page frame user
     if (paging_free_user_page_frame(&_paging_kernel_page_directory, (void *)0x400000))
         fb_puts(&row, &col, "[OK] paging_free_user_page_frame()\n", 0x0A);
     else
@@ -294,7 +288,47 @@ void kernel_setup(void)
     fb_puts(&row, &col, "Paging test done.\n\n", 0x0F);
     */
 
-    // 7) Masuk loop keyboard
+    /* === [BARU] 7) Setup User Mode Execution === */
+    fb_puts(&row, &col, "[exec] preparing user mode...\n", 0x0E);
+
+    // Pasang TSS descriptor ke GDT dan set register
+    gdt_install_tss();
+    set_tss_register();
+
+    // Alokasikan 4 MiB pertama untuk user program
+    if (paging_allocate_user_page_frame(&_paging_kernel_page_directory, (void *)0x400000))
+        fb_puts(&row, &col, "[exec] user page mapped @0x400000\n", 0x0A);
+    else
+        fb_puts(&row, &col, "[exec] FAILED map user page\n", 0x0C);
+
+    // Baca program 'shell' dari filesystem ke alamat 0x400000
+    struct EXT2DriverRequest user_req = {
+        .buf = (uint8_t *)0x400000, // lokasi load di mem virtual
+        .name = "shell",
+        .name_len = 5,
+        .parent_inode = 2,       // root directory
+        .buffer_size = 0x100000, // 1 MiB
+        .is_directory = false};
+
+    int32_t read_status = read(&user_req);
+    if (read_status == 0)
+        fb_puts(&row, &col, "[exec] shell loaded OK\n", 0x0A);
+    else
+        fb_puts(&row, &col, "[exec] shell read FAILED\n", 0x0C);
+
+    // Set kernel stack pada TSS sebelum berpindah ke user
+    set_tss_kernel_current_stack();
+
+    fb_puts(&row, &col, "[exec] jumping to user mode...\n", 0x0E);
+
+    // Lompat ke user mode (one-way jump)
+    kernel_execute_user_program((void *)0x400000);
+
+    fb_puts(&row, &col, "[exec] returned from user mode?!\n", 0x0C);
+
+    /* === [AKHIR TAMBAHAN] === */
+
+    // 8) Masuk loop keyboard (backup jika tidak lompat)
     fb_puts(&row, &col, ">> Ready. Ketik di sini...\n", 0x07);
     framebuffer_set_cursor(row, col);
     while (true)
@@ -337,7 +371,6 @@ void kernel_setup(void)
                 }
             }
 
-            // SCROLL jika perlu
             if (row >= VGA_ROWS)
             {
                 fb_scroll_up(1);
