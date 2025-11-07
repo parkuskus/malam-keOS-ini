@@ -45,36 +45,7 @@ static inline void fb_scroll_up(uint8_t lines)
     }
 }
 
-// ==== helper tulis teks ke framebuffer ====
-static void fb_puts(uint8_t *r, uint8_t *c, const char *s, uint8_t attr)
-{
-    while (*s)
-    {
-        char ch = *s++;
-        if (ch == '\n')
-        {
-            *c = 0; // <- penting: reset ke kolom 0
-            (*r)++;
-        }
-        else
-        {
-            framebuffer_write(*r, *c, ch, attr, 0x00);
-            if (++(*c) >= VGA_COLS)
-            {
-                *c = 0;
-                (*r)++;
-            }
-        }
 
-        // SCROLL bila melewati layar
-        if (*r >= VGA_ROWS)
-        {
-            fb_scroll_up(1);
-            *r = VGA_ROWS - 1;
-        }
-    }
-    framebuffer_set_cursor(*r, *c);
-}
 
 // ===== helper: cari inode anak bernama `name` di dalam direktori `parent_ino`
 // static bool find_child_inode(uint32_t parent_ino, const char *name, uint8_t name_len, uint32_t *out_ino) {
@@ -240,70 +211,69 @@ void kernel_setup(void)
 
     // 2) Layar
     framebuffer_clear();
-    uint8_t row = 0, col = 0;
-    fb_puts(&row, &col, "malam_keOS_ini - kernel online\n", 0x0F);
+    fb_puts(&fb_cursor_row, &fb_cursor_col, "malam_keOS_ini - kernel online\n", 0x0F);
 
     // 3) Keyboard (unmask IRQ1)
     keyboard_init();
     __asm__ volatile("sti");
-    fb_puts(&row, &col, "[kbd] init OK\n", 0x0A);
+    fb_puts(&fb_cursor_row, &fb_cursor_col, "[kbd] init OK\n", 0x0A);
 
     // 4) Filesystem: mount atau format+mount
     const uint32_t FS_TOTAL_BLOCKS = 32768u; // 16MiB
     const uint32_t FS_TOTAL_INODES = 1024u;
     if (ext2_mount())
     {
-        fb_puts(&row, &col, "[fs] mount OK\n", 0x0A);
+        fb_puts(&fb_cursor_row, &fb_cursor_col, "[fs] mount OK\n", 0x0A);
     }
     else
     {
-        fb_puts(&row, &col, "[fs] mount not found, formatting...\n", 0x0E);
+        fb_puts(&fb_cursor_row, &fb_cursor_col, "[fs] mount not found, formatting...\n", 0x0E);
         if (initialize_filesystem_ext2(FS_TOTAL_BLOCKS, FS_TOTAL_INODES))
-            fb_puts(&row, &col, "[fs] format + mount OK\n", 0x0A);
+            fb_puts(&fb_cursor_row, &fb_cursor_col, "[fs] format + mount OK\n", 0x0A);
         else
-            fb_puts(&row, &col, "[fs] ERROR init\n", 0x0C);
+            fb_puts(&fb_cursor_row, &fb_cursor_col, "[fs] ERROR init\n", 0x0C);
     }
 
     // 5) Jalankan uji spesifikasi 2.6
-    // fs_spec_checks(&row, &col);
+    // fs_spec_checks(&fb_cursor_row, &fb_cursor_col);
 
     // 6) (Optional) Testing Paging
     /*
-    fb_puts(&row, &col, "Paging test start...\n", 0x0F);
+    fb_puts(&fb_cursor_row, &fb_cursor_col, "Paging test start...\n", 0x0F);
     if (paging_allocate_check(4 * 1024 * 1024))
-        fb_puts(&row, &col, "[OK] paging_allocate_check()\n", 0x0A);
+        fb_puts(&fb_cursor_row, &fb_cursor_col, "[OK] paging_allocate_check()\n", 0x0A);
     else
-        fb_puts(&row, &col, "[FAIL] paging_allocate_check()\n", 0x0C);
+        fb_puts(&fb_cursor_row, &fb_cursor_col, "[FAIL] paging_allocate_check()\n", 0x0C);
 
     if (paging_allocate_user_page_frame(&_paging_kernel_page_directory, (void *)0x400000))
-        fb_puts(&row, &col, "[OK] paging_allocate_user_page_frame()\n", 0x0A);
+        fb_puts(&fb_cursor_row, &fb_cursor_col, "[OK] paging_allocate_user_page_frame()\n", 0x0A);
     else
-        fb_puts(&row, &col, "[FAIL] paging_allocate_user_page_frame()\n", 0x0C);
+        fb_puts(&fb_cursor_row, &fb_cursor_col, "[FAIL] paging_allocate_user_page_frame()\n", 0x0C);
 
     if (paging_free_user_page_frame(&_paging_kernel_page_directory, (void *)0x400000))
-        fb_puts(&row, &col, "[OK] paging_free_user_page_frame()\n", 0x0A);
+        fb_puts(&fb_cursor_row, &fb_cursor_col, "[OK] paging_free_user_page_frame()\n", 0x0A);
     else
-        fb_puts(&row, &col, "[FAIL] paging_free_user_page_frame()\n", 0x0C);
+        fb_puts(&fb_cursor_row, &fb_cursor_col, "[FAIL] paging_free_user_page_frame()\n", 0x0C);
 
-    fb_puts(&row, &col, "Paging test done.\n\n", 0x0F);
+    fb_puts(&fb_cursor_row, &fb_cursor_col, "Paging test done.\n\n", 0x0F);
     */
 
     /* === [BARU] 7) Setup User Mode Execution === */
-    fb_puts(&row, &col, "[exec] preparing user mode...\n", 0x0E);
+    fb_puts(&fb_cursor_row, &fb_cursor_col, "[exec] preparing user mode...\n", 0x0E);
 
     // Pasang TSS descriptor ke GDT dan set register
     gdt_install_tss();
     set_tss_register();
 
     // Alokasikan 4 MiB pertama untuk user program
-    if (paging_allocate_user_page_frame(&_paging_kernel_page_directory, (void *)0x400000))
-        fb_puts(&row, &col, "[exec] user page mapped @0x400000\n", 0x0A);
+    if (paging_allocate_user_page_frame(&_paging_kernel_page_directory, (void *)0x0))
+        fb_puts(&fb_cursor_row, &fb_cursor_col, "[exec] user page mapped @0x000000\n", 0x0A);
     else
-        fb_puts(&row, &col, "[exec] FAILED map user page\n", 0x0C);
+        fb_puts(&fb_cursor_row, &fb_cursor_col, "[exec] FAILED map user page\n", 0x0C);
 
     // Baca program 'shell' dari filesystem ke alamat 0x400000
     struct EXT2DriverRequest user_req = {
-        .buf = (uint8_t *)0x400000, // lokasi load di mem virtual
+        .buf = (uint8_t *)0x0, // lokasi load di mem virtual
         .name = "shell",
         .name_len = 5,
         .parent_inode = 2,       // root directory
@@ -312,25 +282,25 @@ void kernel_setup(void)
 
     int32_t read_status = read(&user_req);
     if (read_status == 0)
-        fb_puts(&row, &col, "[exec] shell loaded OK\n", 0x0A);
+        fb_puts(&fb_cursor_row, &fb_cursor_col, "[exec] shell loaded OK\n", 0x0A);
     else
-        fb_puts(&row, &col, "[exec] shell read FAILED\n", 0x0C);
+        fb_puts(&fb_cursor_row, &fb_cursor_col, "[exec] shell read FAILED\n", 0x0C);
 
     // Set kernel stack pada TSS sebelum berpindah ke user
     set_tss_kernel_current_stack();
 
-    fb_puts(&row, &col, "[exec] jumping to user mode...\n", 0x0E);
+    fb_puts(&fb_cursor_row, &fb_cursor_col, "[exec] jumping to user mode...\n", 0x0E);
 
     // Lompat ke user mode (one-way jump)
-    kernel_execute_user_program((void *)0x400000);
+    kernel_execute_user_program((void *)0x000000);
 
-    fb_puts(&row, &col, "[exec] returned from user mode?!\n", 0x0C);
+    fb_puts(&fb_cursor_row, &fb_cursor_col, "[exec] returned from user mode?!\n", 0x0C);
 
     /* === [AKHIR TAMBAHAN] === */
 
     // 8) Masuk loop keyboard (backup jika tidak lompat)
-    fb_puts(&row, &col, ">> Ready. Ketik di sini...\n", 0x07);
-    framebuffer_set_cursor(row, col);
+    fb_puts(&fb_cursor_row, &fb_cursor_col, ">> Ready. Ketik di sini...\n", 0x07);
+    framebuffer_set_cursor(fb_cursor_row, fb_cursor_col);
     while (true)
     {
         char ch;
@@ -338,46 +308,46 @@ void kernel_setup(void)
         {
             if (ch == '\n')
             {
-                row++;
-                col = 0;
+                fb_cursor_row++;
+                fb_cursor_col = 0;
             }
             else if (ch == '\b')
             {
-                if (col > 0)
+                if (fb_cursor_col > 0)
                 {
-                    col--;
-                    framebuffer_write(row, col, ' ', 0x0F, 0x00);
+                    fb_cursor_col--;
+                    framebuffer_write(fb_cursor_row, fb_cursor_col, ' ', 0x0F, 0x00);
                 }
             }
             else if (ch == '\t')
             {
                 for (int i = 0; i < 4; i++)
                 {
-                    framebuffer_write(row, col, ' ', 0x0F, 0x00);
-                    if (++col >= VGA_COLS)
+                    framebuffer_write(fb_cursor_row, fb_cursor_col, ' ', 0x0F, 0x00);
+                    if (++fb_cursor_col >= VGA_COLS)
                     {
-                        col = 0;
-                        row++;
+                        fb_cursor_col = 0;
+                        fb_cursor_row++;
                     }
                 }
             }
             else
             {
-                framebuffer_write(row, col, ch, 0x0F, 0x00);
-                if (++col >= VGA_COLS)
+                framebuffer_write(fb_cursor_row, fb_cursor_col, ch, 0x0F, 0x00);
+                if (++fb_cursor_col >= VGA_COLS)
                 {
-                    col = 0;
-                    row++;
+                    fb_cursor_col = 0;
+                    fb_cursor_row++;
                 }
             }
 
-            if (row >= VGA_ROWS)
+            if (fb_cursor_row >= VGA_ROWS)
             {
                 fb_scroll_up(1);
-                row = VGA_ROWS - 1;
+                fb_cursor_row = VGA_ROWS - 1;
             }
 
-            framebuffer_set_cursor(row, col);
+            framebuffer_set_cursor(fb_cursor_row, fb_cursor_col);
         }
     }
 }

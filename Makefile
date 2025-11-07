@@ -107,7 +107,7 @@ inserter:
 # ==== Build simple user program (shell)
 user-shell:
 	@$(AS) $(AFLAGS) src/user-program/crt0.s -o crt0.o
-	@$(CC) -m32 -ffreestanding -nostdlib -fno-pie -c src/user-program/user-shell.c -o user-shell.o
+	@$(CC) -m32 -ffreestanding -nostdlib -fno-pie -Iheader -Isrc -c src/user-program/user-shell.c -o user-shell.o
 	@$(LD) -T src/user-program/user-linker.ld -m elf_i386 --oformat=binary \
 		crt0.o user-shell.o -o bin/shell
 	@echo "✔ Linked -> bin/shell (flat binary user program)"

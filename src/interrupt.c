@@ -5,6 +5,8 @@
 #include "header/cpu/portio.h"
 #include "header/keyboard.h"
 #include "header/cpu/gdt.h"
+#include "header/filesystem/ext2.h"
+#include "header/text/framebuffer.h"
 
 /* ==== PIC utils ==== */
 void io_wait(void)
@@ -50,6 +52,11 @@ void pic_remap(void)
     out(PIC2_DATA, PIC_DISABLE_ALL_MASK);
 }
 
+void debug_print(const char* s, uint8_t attr) {
+    uint8_t row = 20, col = 0;
+    while (*s) framebuffer_write(row, col++, *s++, attr, 0);
+}
+
 /* ==== Main interrupt dispatcher (called from ASM stubs) ==== */
 void main_interrupt_handler(struct InterruptFrame frame)
 {
@@ -65,6 +72,13 @@ void main_interrupt_handler(struct InterruptFrame frame)
     case PIC1_OFFSET + IRQ_KEYBOARD: // usually 0x21
         /* Jangan ACK di sini — keyboard_isr() akan baca scancode & ACK PIC */
         keyboard_isr();
+        break;
+
+    case 0x30: // System Call interrupt
+        
+        // debug_print("[syscall handler hit]\n", 0x0E);
+        // puts("HIIII", 5, 0xF);
+        syscall(frame);
         break;
 
     default:
@@ -88,4 +102,43 @@ void set_tss_kernel_current_stack(void)
     uint32_t stack_ptr;
     __asm__ volatile("mov %%ebp, %0" : "=r"(stack_ptr) :);
     _interrupt_tss_entry.esp0 = stack_ptr + 8;
+}
+
+void print_uint32_hex(uint32_t val, uint8_t color) {
+    for (int i = 7; i >= 0; --i) {
+        uint8_t digit = (val >> (i * 4)) & 0xF;
+        char hexchar = (digit < 10) ? ('0' + digit) : ('A' + (digit - 10));
+        framebuffer_write(fb_cursor_row, fb_cursor_col, hexchar, color, 0x0);
+        fb_cursor_col++;
+        if (fb_cursor_col >= 80) {
+            fb_cursor_col = 0;
+            fb_cursor_row++;
+            if (fb_cursor_row >= 25) fb_cursor_row = 0;
+        }
+    }
+}
+
+
+void syscall(struct InterruptFrame frame) {
+   
+    switch (frame.cpu.general.eax) {
+        case 0:
+            *((int8_t*) frame.cpu.general.ecx) = read(
+                (struct EXT2DriverRequest*) frame.cpu.general.ebx
+            );
+            break;
+        case 4:
+            get_keyboard_buffer((char*) frame.cpu.general.ebx);
+            break;
+        case 6:
+            puts(
+                (char*) frame.cpu.general.ebx, 
+                frame.cpu.general.ecx, 
+                frame.cpu.general.edx
+            ); // Assuming puts() exist in kernel
+            break;
+        case 7: 
+            keyboard_state_activate();
+            break;
+    }
 }

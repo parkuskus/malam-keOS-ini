@@ -989,7 +989,7 @@ static int build_abs_path(char *out, uint32_t outsz, uint32_t parent_ino, const 
 
 /* READ (file) */
 int32_t read(struct EXT2DriverRequest *req) {
-    if (!req || !req->buf) return -1;
+    if (!req) return -1;
     if (!name_ok(req->name, req->name_len)) return -1;
     if (!parent_is_dir(req->parent_inode)) return 4;
 

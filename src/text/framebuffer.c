@@ -29,3 +29,47 @@ void framebuffer_clear(void) {
         FRAMEBUFFER_MEMORY_OFFSET[i * 2 + 1] = 0x07;  
     }
 }
+
+// Shared cursor state for all prints
+uint8_t fb_cursor_row = 0;
+uint8_t fb_cursor_col = 0;
+
+// Kernel-side print routine
+void fb_puts(uint8_t *row, uint8_t *col, const char *str, uint8_t color) {
+    for (; *str; str++) {
+        if (*str == '\n') {
+            (*row)++;
+            *col = 0;
+            if (*row >= 25) *row = 0;
+        } else {
+            framebuffer_write(*row, *col, *str, color, 0x0);
+            (*col)++;
+            if (*col >= 80) {
+                *col = 0;
+                (*row)++;
+                if (*row >= 25) *row = 0;
+            }
+        }
+    }
+    framebuffer_set_cursor(*row, *col);
+}
+
+void puts(const char* str, uint32_t len, uint8_t color) {
+    for (uint32_t i = 0; i < len; i++) {
+        char c = str[i];
+        if (c == '\n') {
+            fb_cursor_row++;
+            fb_cursor_col = 0;
+            if (fb_cursor_row >= 25) fb_cursor_row = 0;
+        } else {
+            framebuffer_write(fb_cursor_row, fb_cursor_col, c, color, 0x0);
+            fb_cursor_col++;
+            if (fb_cursor_col >= 80) {
+                fb_cursor_col = 0;
+                fb_cursor_row++;
+                if (fb_cursor_row >= 25) fb_cursor_row = 0;
+            }
+        }
+    }
+    framebuffer_set_cursor(fb_cursor_row, fb_cursor_col);
+}

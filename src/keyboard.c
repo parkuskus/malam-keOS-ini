@@ -77,3 +77,13 @@ void keyboard_isr(void) {
 bool keyboard_read_char(char *out) {
     return kbd_buf_pop(out);
 }
+
+void get_keyboard_buffer(char *buf) {
+    while (!keyboard_read_char(buf)) {
+        __asm__ volatile("hlt");  // save CPU cycles until next interrupt
+    }
+}
+
+void keyboard_state_activate(void) {
+    keyboard_init();
+}
