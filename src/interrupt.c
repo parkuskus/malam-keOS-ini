@@ -1,12 +1,41 @@
 #include <stdint.h>
 #include <stdbool.h>
 #include <stddef.h>
+#include "header/stdlib/string.h"
 #include "header/interrupt.h"
 #include "header/cpu/portio.h"
 #include "header/keyboard.h"
 #include "header/cpu/gdt.h"
 #include "header/filesystem/ext2.h"
 #include "header/text/framebuffer.h"
+#include "header/driver/disk.h"
+
+#ifndef USER_SPACE_LIMIT
+#define USER_SPACE_LIMIT 0x00400000U /* user region: 0x00000000 .. 0x003FFFFF (4 MiB) */
+#endif
+
+/* Validate that [ptr, ptr+len) lies entirely in user-space address range */
+static inline bool validate_user_ptr(const void *ptr, size_t len) {
+    uintptr_t p = (uintptr_t)ptr;
+    if (len == 0) return true;
+    if (p >= USER_SPACE_LIMIT) return false;
+    if ((p + (uintptr_t)len - 1) >= USER_SPACE_LIMIT) return false;
+    return true;
+}
+
+/* Copy from user-space pointer to kernel buffer. Returns true on success. */
+static inline bool copy_from_user(void *dst, const void *src_user, size_t len) {
+    if (!validate_user_ptr(src_user, len)) return false;
+    memcpy(dst, src_user, len);
+    return true;
+}
+
+/* Copy kernel buffer to user-space pointer. Returns true on success. */
+static inline bool copy_to_user(void *dst_user, const void *src, size_t len) {
+    if (!validate_user_ptr(dst_user, len)) return false;
+    memcpy(dst_user, src, len);
+    return true;
+}
 
 /* ==== PIC utils ==== */
 void io_wait(void)
@@ -130,16 +159,92 @@ void syscall(struct InterruptFrame frame) {
                 (struct EXT2DriverRequest*) frame.cpu.general.ebx
             );
             break;
-        case 1: { /* FS read_directory (example) */
-            /* implement similarly if you want */
+        case 1: { /* FS read_directory(): returns int8_t at user_ptr (ecx), arg = user EXT2DriverRequest* (ebx) */
+            struct EXT2DriverRequest kernel_req;
+            int8_t ret = -1; /* default error */
+
+            struct EXT2DriverRequest *user_req = (struct EXT2DriverRequest *) (uintptr_t) frame.cpu.general.ebx;
+            if (!copy_from_user(&kernel_req, user_req, sizeof(kernel_req))) {
+                ret = -1; /* invalid user pointer */
+                copy_to_user((void*)(uintptr_t)frame.cpu.general.ecx, &ret, sizeof(ret));
+                break;
+            }
+
+            /* If the request includes a user buffer pointer that the read_directory uses, you must
+            handle it according to your read_directory semantics (here we assume read_directory
+            operates on the request struct itself and writes into user-supplied buffers internally).
+            If read_directory expects kernel-accessible buf, you must copy_to_user after. */
+
+            ret = (int8_t) read_directory(&kernel_req);
+
+            /* Copy single-byte return value back to user */
+            copy_to_user((void*)(uintptr_t)frame.cpu.general.ecx, &ret, sizeof(ret));
             break;
         }
-        case 2: { /* FS write */
-            /* TODO: implement if needed */
+
+        case 2: { /* FS write(): user provides EXT2DriverRequest* in ebx; return int8_t via ecx */
+            struct EXT2DriverRequest kernel_request;
+            int8_t ret = -1;
+
+            struct EXT2DriverRequest *user_request = (struct EXT2DriverRequest *)(uintptr_t)frame.cpu.general.ebx;
+
+            /* 1) copy request struct in */
+            if (!copy_from_user(&kernel_request, user_request, sizeof(kernel_request))) {
+                copy_to_user((void*)(uintptr_t)frame.cpu.general.ecx, &ret, sizeof(ret));
+                break;
+            }
+
+            /* 2) validate buffer size and copy the buffer data into kernel memory */
+            /* adjust MAX_USER_WRITE_BUF to suit your FS API */
+            enum { MAX_USER_WRITE_BUF = BLOCK_SIZE * 16 }; /* same as your earlier code */
+            if (kernel_request.buffer_size > 0) {
+                if ((size_t)kernel_request.buffer_size > MAX_USER_WRITE_BUF) {
+                    /* buffer too large */
+                    ret = -2;
+                    copy_to_user((void*)(uintptr_t)frame.cpu.general.ecx, &ret, sizeof(ret));
+                    break;
+                }
+                /* validate user pointer for buffer */
+                if (!validate_user_ptr(kernel_request.buf, kernel_request.buffer_size)) {
+                    ret = -3;
+                    copy_to_user((void*)(uintptr_t)frame.cpu.general.ecx, &ret, sizeof(ret));
+                    break;
+                }
+
+                /* copy buffer */
+                uint8_t kernel_buffer[MAX_USER_WRITE_BUF];
+                if (!copy_from_user(kernel_buffer, kernel_request.buf, kernel_request.buffer_size)) {
+                    ret = -4;
+                    copy_to_user((void*)(uintptr_t)frame.cpu.general.ecx, &ret, sizeof(ret));
+                    break;
+                }
+
+                /* adjust kernel_request to point to kernel_buffer for kernel-side write() */
+                kernel_request.buf = kernel_buffer;
+            }
+
+            /* 3) Call kernel write implementation */
+            ret = (int8_t) write(&kernel_request);
+
+            /* 4) return result to user */
+            copy_to_user((void*)(uintptr_t)frame.cpu.general.ecx, &ret, sizeof(ret));
             break;
         }
-        case 3: { /* FS delete */
-            /* TODO: implement */
+
+        case 3: { /* FS delete(): arg = user EXT2DriverRequest* in ebx, return int8_t via ecx */
+            struct EXT2DriverRequest kernel_req;
+            int8_t ret = -1;
+
+            struct EXT2DriverRequest *user_req = (struct EXT2DriverRequest *)(uintptr_t)frame.cpu.general.ebx;
+
+            if (!copy_from_user(&kernel_req, user_req, sizeof(kernel_req))) {
+                copy_to_user((void*)(uintptr_t)frame.cpu.general.ecx, &ret, sizeof(ret));
+                break;
+            }
+
+            ret = (int8_t) delete(&kernel_req);
+
+            copy_to_user((void*)(uintptr_t)frame.cpu.general.ecx, &ret, sizeof(ret));
             break;
         }
         case 4:
