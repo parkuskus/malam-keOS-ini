@@ -52,4 +52,8 @@ void fb_puts(uint8_t *row, uint8_t *col, const char *str, uint8_t color);
 
 void puts(const char *str, uint32_t len, uint8_t color) ;
 
+void putchar(char c, uint8_t color);
+
+void fb_put_hex(uint8_t *row, uint8_t *col, uint32_t val, uint8_t attr);
+
 #endif

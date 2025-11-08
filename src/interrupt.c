@@ -97,11 +97,14 @@ struct TSSEntry _interrupt_tss_entry = {
     .ss0 = GDT_KERNEL_DATA_SEGMENT_SELECTOR,
 };
 
+#define KERNEL_STACK_SIZE 0x4000
+__attribute__((aligned(16)))
+static uint8_t kernel_stack[KERNEL_STACK_SIZE];
+
 void set_tss_kernel_current_stack(void)
 {
-    uint32_t stack_ptr;
-    __asm__ volatile("mov %%ebp, %0" : "=r"(stack_ptr) :);
-    _interrupt_tss_entry.esp0 = stack_ptr + 8;
+    _interrupt_tss_entry.ss0  = GDT_KERNEL_DATA_SEGMENT_SELECTOR; /* likely 0x10 */
+    _interrupt_tss_entry.esp0 = (uint32_t)&kernel_stack[KERNEL_STACK_SIZE];
 }
 
 void print_uint32_hex(uint32_t val, uint8_t color) {
@@ -127,9 +130,28 @@ void syscall(struct InterruptFrame frame) {
                 (struct EXT2DriverRequest*) frame.cpu.general.ebx
             );
             break;
+        case 1: { /* FS read_directory (example) */
+            /* implement similarly if you want */
+            break;
+        }
+        case 2: { /* FS write */
+            /* TODO: implement if needed */
+            break;
+        }
+        case 3: { /* FS delete */
+            /* TODO: implement */
+            break;
+        }
         case 4:
             get_keyboard_buffer((char*) frame.cpu.general.ebx);
             break;
+        case 5: { /* Text output putchar(): ebx = char value (low 8 bits), ecx = color */
+            putchar(
+                *(char*)(frame.cpu.general.ebx),
+                frame.cpu.general.ecx
+            );
+            break;
+        }
         case 6:
             puts(
                 (char*) frame.cpu.general.ebx, 

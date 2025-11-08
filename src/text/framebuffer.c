@@ -54,6 +54,16 @@ void fb_puts(uint8_t *row, uint8_t *col, const char *str, uint8_t color) {
     framebuffer_set_cursor(*row, *col);
 }
 
+void fb_put_hex(uint8_t *row, uint8_t *col, uint32_t val, uint8_t attr)
+{
+    static const char *hex = "0123456789ABCDEF";
+    for (int i = 7; i >= 0; i--) {
+        char c = hex[(val >> (i * 4)) & 0xF];
+        framebuffer_write(*row, *col, c, attr, 0);
+        if (++(*col) >= 80) { *col = 0; (*row)++; }
+    }
+}
+
 void puts(const char* str, uint32_t len, uint8_t color) {
     for (uint32_t i = 0; i < len; i++) {
         char c = str[i];
@@ -69,6 +79,23 @@ void puts(const char* str, uint32_t len, uint8_t color) {
                 fb_cursor_row++;
                 if (fb_cursor_row >= 25) fb_cursor_row = 0;
             }
+        }
+    }
+    framebuffer_set_cursor(fb_cursor_row, fb_cursor_col);
+}
+
+void putchar(char c, uint8_t color) {
+    if (c == '\n') {
+        fb_cursor_row++;
+        fb_cursor_col = 0;
+        if (fb_cursor_row >= 25) fb_cursor_row = 0;
+    } else {
+        framebuffer_write(fb_cursor_row, fb_cursor_col, c, color, 0x0);
+        fb_cursor_col++;
+        if (fb_cursor_col >= 80) {
+            fb_cursor_col = 0;
+            fb_cursor_row++;
+            if (fb_cursor_row >= 25) fb_cursor_row = 0;
         }
     }
     framebuffer_set_cursor(fb_cursor_row, fb_cursor_col);

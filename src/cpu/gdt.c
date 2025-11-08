@@ -95,7 +95,19 @@ void gdt_init(void)
 void gdt_install_tss(void)
 {
     uint32_t base = (uint32_t)&_interrupt_tss_entry;
-    global_descriptor_table.table[5].base_low = base & 0xFFFF;
-    global_descriptor_table.table[5].base_mid = (base >> 16) & 0xFF;
+    uint32_t limit = sizeof(struct TSSEntry) - 1;
+
+    /* set base parts */
+    global_descriptor_table.table[5].base_low  = base & 0xFFFF;
+    global_descriptor_table.table[5].base_mid  = (base >> 16) & 0xFF;
     global_descriptor_table.table[5].base_high = (base >> 24) & 0xFF;
+
+    /* set limit low */
+    global_descriptor_table.table[5].limit_low = limit & 0xFFFF;
+
+    /* access: 0x89 -> present, DPL=0, system, 32-bit TSS available */
+    global_descriptor_table.table[5].access = 0x89;
+
+    /* granularity: high 4 bits = (limit >> 16) & 0x0F, no G/B flags for TSS */
+    global_descriptor_table.table[5].granularity = (uint8_t)((limit >> 16) & 0x0F);
 }
