@@ -1,4 +1,5 @@
 #include "header/keyboard.h"
+#include "header/text/framebuffer.h"
 #include "header/interrupt.h"     // pic_ack(), konstanta IRQ
 #include "header/cpu/portio.h"    // in()/out() untuk I/O port
 #include <stdbool.h>
@@ -57,7 +58,35 @@ void keyboard_init(void) {
     out(PIC1_DATA_PORT, mask);
 }
 
+void itoa(int value, char *str) {
+    char temp[16];
+    int i = 0, j = 0;
+    if (value == 0) {
+        str[j++] = '0';
+    } else {
+        while (value > 0) {
+            temp[i++] = '0' + (value % 10);
+            value /= 10;
+        }
+        while (i > 0)
+            str[j++] = temp[--i];
+    }
+    str[j] = '\0';
+}
+
+// static volatile int keyboard_irq_counter = 0;
 void keyboard_isr(void) {
+
+    // keyboard_irq_counter++;
+
+    // if ((keyboard_irq_counter % 10) == 0) {
+    //     char buf[16];
+    //     itoa(keyboard_irq_counter, buf); // Convert integer to string
+    //     fb_puts(&fb_cursor_row, &fb_cursor_col, buf, 0xA); // Print on framebuffer
+    // }
+
+    // fb_puts(&fb_cursor_row, &fb_cursor_col, "interupsi keyboard diterima\n", 0xA);
+
     /* Saat IRQ1 datang, data sudah siap di port 0x60 */
     uint8_t sc = in(KBD_DATA_PORT);
 
@@ -76,4 +105,33 @@ void keyboard_isr(void) {
 
 bool keyboard_read_char(char *out) {
     return kbd_buf_pop(out);
+}
+
+/* safe blocking read: temporarily allow interrupts while hlt-ing */
+void get_keyboard_buffer(char *buf) {
+    /* save original EFLAGS (we only care about IF bit) */
+    unsigned int saved_flags;
+    __asm__ volatile("pushf\n\tpop %0" : "=r"(saved_flags) :: "memory");
+
+    /* Loop until a character becomes available */
+    while (!keyboard_read_char(buf)) {
+        /* If interrupts were originally disabled for this context, temporarily enable them.
+           Using "sti; hlt; cli" ensures we will wake from an IRQ, but we return to the original IF state. */
+        if ((saved_flags & 0x200) == 0) {
+            __asm__ volatile("sti\n\thlt\n\tcli" ::: "memory");
+        } else {
+            /* If interrupts were already enabled, just hlt and wait for any interrupt. */
+            __asm__ volatile("hlt" ::: "memory");
+        }
+        /* loop: after waking we re-check buffer */
+    }
+
+    /* Restore original interrupt state: if IF was clear, disable interrupts again */
+    if ((saved_flags & 0x200) == 0) {
+        __asm__ volatile("cli" ::: "memory");
+    }
+}
+
+void keyboard_state_activate(void) {
+    keyboard_init();
 }

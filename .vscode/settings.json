@@ -3,6 +3,12 @@
     "files.associations": {
         "string.h": "c",
         "ext2.h": "c",
-        "disk.h": "c"
+        "disk.h": "c",
+        "keyboard.h": "c",
+        "portio.h": "c",
+        "interrupt.h": "c",
+        "paging.h": "c",
+        "compare": "c",
+        "cstdint": "c"
     },
 }

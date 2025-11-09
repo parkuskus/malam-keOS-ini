@@ -26,6 +26,12 @@
 #define ATA_CMD_WRITE_SECTORS  0x30
 #define ATA_CMD_CACHE_FLUSH    0xE7
 
+#define BLOCK_SIZE      512
+
+struct BlockBuffer {
+    uint8_t buf[BLOCK_SIZE];
+} __attribute__((packed));
+
 bool disk_read_blocks(void *buf, uint32_t lba, uint8_t count);
 bool disk_write_blocks(const void *buf, uint32_t lba, uint8_t count);
 #endif

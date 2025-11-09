@@ -174,4 +174,10 @@ void pic_remap(void);
  */
 void main_interrupt_handler(struct InterruptFrame frame);
 
+
+void debug_print(const char* s, uint8_t attr);
+
+// For Chapter 3.3.1 Syscall, god help me
+void syscall(struct InterruptFrame frame);
+
 #endif

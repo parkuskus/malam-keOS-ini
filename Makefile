@@ -33,7 +33,8 @@ OBJS := \
 	$(BIN)/keyboard.o \
 	$(BIN)/driver/disk.o \
 	$(BIN)/filesystem/ext2.o \
-	$(BIN)/memory/paging.o
+	$(BIN)/memory/paging.o \
+	$(BIN)/stdlib/string.o
 
 # ==== PHONY
 .PHONY: build just-build run iso clean dirs disk inserter user-shell insert-shell
@@ -92,6 +93,7 @@ dirs:
 	         $(BIN)/memory \
 	         $(BIN)/user-mode \
 	         $(BIN)/user-program \
+			 $(BIN)/stdlib \
 	         $(ISO)/boot \
 	         $(GRUB)
 
@@ -107,12 +109,21 @@ inserter:
 # ==== Build simple user program (shell)
 user-shell:
 	@$(AS) $(AFLAGS) src/user-program/crt0.s -o crt0.o
-	@$(CC) -m32 -ffreestanding -nostdlib -fno-pie -c src/user-program/user-shell.c -o user-shell.o
+	@$(CC) -m32 -ffreestanding -nostdlib -fno-pie -Iheader -Isrc -c src/user-program/user-shell.c -o user-shell.o
+	@$(CC) -m32 -ffreestanding -nostdlib -fno-pie -Iheader -Isrc -c src/user-program/command-shell.c -o command-shell.o
+	@$(CC) -m32 -ffreestanding -nostdlib -fno-pie -Iheader -Isrc -c src/stdlib/string.c -o string.o
+
 	@$(LD) -T src/user-program/user-linker.ld -m elf_i386 --oformat=binary \
-		crt0.o user-shell.o -o bin/shell
+		crt0.o user-shell.o command-shell.o string.o -o bin/shell
 	@echo "✔ Linked -> bin/shell (flat binary user program)"
+
+	@$(LD) -T src/user-program/user-linker.ld -m elf_i386 --oformat=elf32-i386 \
+		crt0.o user-shell.o command-shell.o string.o -o bin/shell_elf
+	@echo "✔ Linked -> bin/shell_elf (ELF32 debug version)"
+
 	@size --target=binary bin/shell
 	@rm -f *.o
+
 
 # ==== Insert shell ke dalam filesystem (EXT2)
 insert-shell: inserter user-shell disk

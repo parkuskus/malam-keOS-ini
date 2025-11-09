@@ -8,7 +8,7 @@
 #define FS_BLOCK_SIZE          512u
 #define FS_MAGIC               0xEF53
 #define FS_MAX_FILENAME        32
-#define FS_MAX_DIRECT_PTRS     12
+#define FS_MAX_DIRECT_PTRS     32
 #define FS_ROOT_INO            2
 
 /* DirEntry file_type */
@@ -94,5 +94,8 @@ int32_t read(struct EXT2DriverRequest *req);
 int32_t read_directory(struct EXT2DriverRequest *req);
 int32_t write(struct EXT2DriverRequest *req);
 int32_t delete(struct EXT2DriverRequest *req);
+
+int resolve_path_to_inode(const char *path);
+bool resolve_parent_and_basename(const char *path, uint32_t *parent_out, char *base_out);
 
 #endif /* EXT2_IF2130_H */

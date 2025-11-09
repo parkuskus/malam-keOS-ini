@@ -20,6 +20,13 @@ void initialize_idt(void) {
         );
     }
 
+    set_interrupt_gate(
+        0x30,                              // interrupt vector number
+        isr_stub_table[0x30],                           // handler function
+        GDT_KERNEL_CODE_SEGMENT_SELECTOR,  // same segment selector
+        0x3                                  // DPL = 3 (accessible from user mode)
+    );
+
     // Siapkan IDTR
     _idt_idtr.size = sizeof(interrupt_descriptor_table.table) - 1;
     _idt_idtr.address = &interrupt_descriptor_table;

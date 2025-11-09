@@ -1,10 +1,47 @@
 #include <stdint.h>
 #include <stdbool.h>
 #include <stddef.h>
+#include "header/stdlib/string.h"
 #include "header/interrupt.h"
 #include "header/cpu/portio.h"
 #include "header/keyboard.h"
 #include "header/cpu/gdt.h"
+#include "header/filesystem/ext2.h"
+#include "header/text/framebuffer.h"
+#include "header/driver/disk.h"
+
+#ifndef USER_SPACE_LIMIT
+#define USER_SPACE_LIMIT 0x00400000U /* user region: 0x00000000 .. 0x003FFFFF (4 MiB) */
+#endif
+
+/* Validate that [ptr, ptr+len) lies entirely in user-space address range */
+static inline bool validate_user_ptr(const void *ptr, size_t len) {
+    uintptr_t p = (uintptr_t)ptr;
+    if (len == 0) return true;
+    if (p >= USER_SPACE_LIMIT) return false;
+    if ((p + (uintptr_t)len - 1) >= USER_SPACE_LIMIT) return false;
+    return true;
+}
+
+/* Copy from user-space pointer to kernel buffer. Returns true on success. */
+static inline bool copy_from_user(void *dst, const void *src_user, size_t len) {
+    if (!validate_user_ptr(src_user, len)) return false;
+    memcpy(dst, src_user, len);
+    return true;
+}
+
+/* Copy kernel buffer to user-space pointer. Returns true on success. */
+static inline bool copy_to_user(void *dst_user, const void *src, size_t len) {
+    if (!validate_user_ptr(dst_user, len)) return false;
+    memcpy(dst_user, src, len);
+    return true;
+}
+
+// static uint32_t strlen_kernel(const char *s) {
+//     uint32_t n = 0;
+//     while (s && s[n]) n++;
+//     return n;
+// }
 
 /* ==== PIC utils ==== */
 void io_wait(void)
@@ -50,6 +87,11 @@ void pic_remap(void)
     out(PIC2_DATA, PIC_DISABLE_ALL_MASK);
 }
 
+void debug_print(const char* s, uint8_t attr) {
+    uint8_t row = 20, col = 0;
+    while (*s) framebuffer_write(row, col++, *s++, attr, 0);
+}
+
 /* ==== Main interrupt dispatcher (called from ASM stubs) ==== */
 void main_interrupt_handler(struct InterruptFrame frame)
 {
@@ -65,6 +107,13 @@ void main_interrupt_handler(struct InterruptFrame frame)
     case PIC1_OFFSET + IRQ_KEYBOARD: // usually 0x21
         /* Jangan ACK di sini — keyboard_isr() akan baca scancode & ACK PIC */
         keyboard_isr();
+        break;
+
+    case 0x30: // System Call interrupt
+        
+        // debug_print("[syscall handler hit]\n", 0x0E);
+        // puts("HIIII", 5, 0xF);
+        syscall(frame);
         break;
 
     default:
@@ -83,9 +132,273 @@ struct TSSEntry _interrupt_tss_entry = {
     .ss0 = GDT_KERNEL_DATA_SEGMENT_SELECTOR,
 };
 
+#define KERNEL_STACK_SIZE 0x4000
+__attribute__((aligned(16)))
+static uint8_t kernel_stack[KERNEL_STACK_SIZE];
+
 void set_tss_kernel_current_stack(void)
 {
-    uint32_t stack_ptr;
-    __asm__ volatile("mov %%ebp, %0" : "=r"(stack_ptr) :);
-    _interrupt_tss_entry.esp0 = stack_ptr + 8;
+    _interrupt_tss_entry.ss0  = GDT_KERNEL_DATA_SEGMENT_SELECTOR; /* likely 0x10 */
+    _interrupt_tss_entry.esp0 = (uint32_t)&kernel_stack[KERNEL_STACK_SIZE];
+}
+
+void print_uint32_hex(uint32_t val, uint8_t color) {
+    for (int i = 7; i >= 0; --i) {
+        uint8_t digit = (val >> (i * 4)) & 0xF;
+        char hexchar = (digit < 10) ? ('0' + digit) : ('A' + (digit - 10));
+        framebuffer_write(fb_cursor_row, fb_cursor_col, hexchar, color, 0x0);
+        fb_cursor_col++;
+        if (fb_cursor_col >= 80) {
+            fb_cursor_col = 0;
+            fb_cursor_row++;
+            if (fb_cursor_row >= 25) fb_cursor_row = 0;
+        }
+    }
+}
+
+
+void syscall(struct InterruptFrame frame) {
+   
+    switch (frame.cpu.general.eax) {
+        case 0: { /* read */
+            struct EXT2DriverRequest *user_req = 
+                (struct EXT2DriverRequest *)frame.cpu.general.ebx;
+            int8_t *ret_ptr = (int8_t *)frame.cpu.general.ecx;
+            
+            struct EXT2DriverRequest kernel_req;
+            char kernel_name_buf[256];  // No static!
+            
+            // Copy fields
+            kernel_req.parent_inode = user_req->parent_inode;
+            kernel_req.is_directory = user_req->is_directory;
+            kernel_req.buffer_size = user_req->buffer_size;
+            kernel_req.buf = user_req->buf;
+            kernel_req.name_len = user_req->name_len;
+            
+            // Copy name string
+            char *user_name = user_req->name;
+            for (uint32_t i = 0; i < kernel_req.name_len && i < 255; i++) {
+                kernel_name_buf[i] = user_name[i];
+            }
+            kernel_req.name = kernel_name_buf;
+            
+            // Parse path if starts with /
+            if (kernel_req.name_len > 0 && kernel_name_buf[0] == '/') {
+                kernel_req.parent_inode = 2;
+                int new_len = 0;
+                for (int i = 1; i < kernel_req.name_len; i++) {
+                    kernel_name_buf[new_len++] = kernel_name_buf[i];
+                }
+                kernel_req.name_len = new_len;
+            }
+            
+            // Allocate kernel buffer for read data
+            uint8_t kernel_read_buf[4096];  // No static!
+            
+            // Zero it!
+            for (uint32_t i = 0; i < 4096; i++) {
+                kernel_read_buf[i] = 0;
+            }
+            
+            void *user_buf = kernel_req.buf;
+            kernel_req.buf = kernel_read_buf;
+            
+            int8_t ret = (int8_t)read(&kernel_req);
+            
+            // Copy data back to user
+            if (ret == 0 && kernel_req.buffer_size > 0) {
+                uint8_t *dst = (uint8_t *)user_buf;
+                for (uint32_t i = 0; i < kernel_req.buffer_size && i < 4096; i++) {
+                    dst[i] = kernel_read_buf[i];
+                }
+            }
+            
+            *ret_ptr = ret;
+            break;
+        }
+
+
+        case 1: { /* readdir */
+            struct EXT2DriverRequest *user_req = 
+                (struct EXT2DriverRequest *)frame.cpu.general.ebx;
+            int8_t *ret_ptr = (int8_t *)frame.cpu.general.ecx;
+            
+            struct EXT2DriverRequest kernel_req;
+            char kernel_name_buf[256];
+            
+            // Copy fields
+            kernel_req.parent_inode = user_req->parent_inode;
+            kernel_req.is_directory = user_req->is_directory;
+            kernel_req.buffer_size = user_req->buffer_size;
+            kernel_req.buf = user_req->buf;
+            kernel_req.name_len = user_req->name_len;
+            
+            // Copy name string
+            char *user_name = user_req->name;
+            for (uint32_t i = 0; i < kernel_req.name_len && i < 255; i++) {
+                kernel_name_buf[i] = user_name[i];
+            }
+            kernel_req.name = kernel_name_buf;
+            
+            // For readdir: paths like "/a" mean "list contents of /a"
+            // We need to resolve the path to get the directory's inode
+            if (kernel_req.name_len > 0 && kernel_name_buf[0] == '/') {
+                if (kernel_req.name_len == 1) {
+                    // Special case: "/" means list root
+                    kernel_req.parent_inode = 2;
+                    kernel_req.name_len = 0;
+                    kernel_req.name = NULL;
+                } else {
+                    // Path like "/a" - find inode of "a" in root
+                    kernel_req.parent_inode = 2;  // Start from root
+                    int new_len = 0;
+                    for (int i = 1; i < kernel_req.name_len; i++) {
+                        kernel_name_buf[new_len++] = kernel_name_buf[i];
+                    }
+                    kernel_req.name_len = new_len;
+                    // Now parent=2 (root), name="a"
+                    // read_directory will find "a" and list its contents
+                }
+            }
+            
+            // Allocate kernel buffer for dir entries
+            struct Ext2DirEntry kernel_dir_buf[64];
+
+            for (int i = 0; i < 64; i++) {
+                kernel_dir_buf[i].inode = 0;
+            }
+
+            void *user_buf = kernel_req.buf;
+            kernel_req.buf = (uint8_t*)kernel_dir_buf;
+            
+            int8_t ret = (int8_t)read_directory(&kernel_req);
+            
+            // Copy entries back to user
+            if (ret == 0) {
+                uint8_t *src = (uint8_t *)kernel_dir_buf;
+                uint8_t *dst = (uint8_t *)user_buf;
+                uint32_t copy_size = (kernel_req.buffer_size < sizeof(kernel_dir_buf)) 
+                                    ? kernel_req.buffer_size : sizeof(kernel_dir_buf);
+                for (uint32_t i = 0; i < copy_size; i++) {
+                    dst[i] = src[i];
+                }
+            }
+            
+            *ret_ptr = ret;
+            break;
+        }
+
+        case 2: { /* syscall_writefile */
+            struct EXT2DriverRequest *user_req = 
+                (struct EXT2DriverRequest *)frame.cpu.general.ebx;
+            int8_t *ret_ptr = (int8_t *)frame.cpu.general.ecx;
+            
+            struct EXT2DriverRequest kernel_req;
+            
+            // Copy fields
+            kernel_req.parent_inode = user_req->parent_inode;
+            kernel_req.is_directory = user_req->is_directory;
+            kernel_req.buffer_size = user_req->buffer_size;
+            kernel_req.buf = user_req->buf;
+            kernel_req.name_len = user_req->name_len;
+            
+            // CRITICAL FIX: Copy the NAME STRING from user space to kernel space
+            char kernel_name_buffer[256];  // Kernel-space buffer
+            char *user_name_ptr = user_req->name;  // User-space pointer
+            
+            for (uint32_t i = 0; i < kernel_req.name_len && i < 255; i++) {
+                kernel_name_buffer[i] = user_name_ptr[i];  // Copy byte by byte
+            }
+            kernel_name_buffer[kernel_req.name_len] = '\0';
+            
+            // Point kernel_req.name to our kernel buffer
+            kernel_req.name = kernel_name_buffer;
+            
+            // If parent_inode is 0 or name starts with /, assume root
+            if (kernel_req.parent_inode == 0 || 
+                (kernel_req.name_len > 0 && kernel_req.name[0] == '/')) {
+                kernel_req.parent_inode = 2;  // Root
+                
+                // Strip leading / from name
+                if (kernel_req.name[0] == '/') {
+                    int new_len = 0;
+                    for (int i = 1; i < kernel_req.name_len; i++) {
+                        kernel_name_buffer[new_len++] = kernel_name_buffer[i];
+                    }
+                    kernel_req.name_len = new_len;
+                }
+            }
+            
+            // Call write
+            int8_t retcode = write(&kernel_req);
+            
+            // Write return value back to user space
+            *ret_ptr = retcode;
+            
+            break;
+        }
+
+    case 3: { /* delete */
+        struct EXT2DriverRequest *user_req = 
+            (struct EXT2DriverRequest *)frame.cpu.general.ebx;
+        int8_t *ret_ptr = (int8_t *)frame.cpu.general.ecx;
+        
+        struct EXT2DriverRequest kernel_req;
+        char kernel_name_buffer[256];
+        
+        // Copy fields
+        kernel_req.parent_inode = user_req->parent_inode;
+        kernel_req.is_directory = user_req->is_directory;
+        kernel_req.buffer_size = user_req->buffer_size;
+        kernel_req.buf = user_req->buf;
+        kernel_req.name_len = user_req->name_len;
+        
+        // Copy name string
+        char *user_name_ptr = user_req->name;
+        for (uint32_t i = 0; i < kernel_req.name_len && i < 255; i++) {
+            kernel_name_buffer[i] = user_name_ptr[i];
+        }
+        kernel_req.name = kernel_name_buffer;
+        
+        // Parse path
+        if (kernel_req.parent_inode == 0 || 
+            (kernel_req.name_len > 0 && kernel_name_buffer[0] == '/')) {
+            kernel_req.parent_inode = 2;  // Root
+            
+            if (kernel_name_buffer[0] == '/') {
+                int new_len = 0;
+                for (int i = 1; i < kernel_req.name_len; i++) {
+                    kernel_name_buffer[new_len++] = kernel_name_buffer[i];
+                }
+                kernel_req.name_len = new_len;
+            }
+        }
+        
+        int8_t ret = (int8_t)delete(&kernel_req);
+        
+        *ret_ptr = ret;
+        break;
+    }
+
+        case 4:
+            get_keyboard_buffer((char*) frame.cpu.general.ebx);
+            break;
+        case 5: { /* Text output putchar(): ebx = char value (low 8 bits), ecx = color */
+            putchar(
+                (char)(frame.cpu.general.ebx),
+                frame.cpu.general.ecx
+            );
+            break;
+        }
+        case 6:
+            puts(
+                (char*) frame.cpu.general.ebx, 
+                frame.cpu.general.ecx, 
+                frame.cpu.general.edx
+            ); // Assuming puts() exist in kernel
+            break;
+        case 7: 
+            keyboard_state_activate();
+            break;
+    }
 }

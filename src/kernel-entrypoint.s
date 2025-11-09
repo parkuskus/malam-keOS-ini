@@ -112,11 +112,8 @@ kernel_execute_user_program:
     add  eax, 0x400000 - 4       ; 0x3FFFFC
     push eax                     ; push user ESP
 
-    ; push EFLAGS, but ensure IF=1 for user (so user starts with interrupts enabled)
-    pushf
-    pop   eax
-    or    eax, 0x200             ; set IF bit
-    push  eax
+    ; push EFLAGS with IF=1 and reserved bit 1 set
+    push dword 0x202
 
     ; push CS (user code selector 0x18 | 3 = 0x1B)
     mov  eax, 0x18 | 0x3
