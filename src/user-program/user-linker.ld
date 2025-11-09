@@ -4,8 +4,8 @@ SECTIONS {
     . = 0x00000000; /* program ini diasumsikan di-load di virtual addr 0x0 */
 
     .text ALIGN(4): {
-        [a-z\/]*crt0.o(.text)
-        *(.text)
+        crt0.o(.text .text.*)
+        *(.text .text.*)
     }
 
     .data ALIGN(4): {

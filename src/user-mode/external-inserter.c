@@ -132,20 +132,35 @@ int main(int argc, char *argv[])
 
     // Tulis file baru
     retcode = write(&request);
-    if (retcode == 1 && is_replace)
-    {
-        delete(&request);
-        retcode = write(&request);
+
+    // If file exists (retcode == 1), try to replace it
+    if (retcode == 1) {
+        printf("File exists, attempting to replace...\n");
+        
+        // Try to delete first
+        int del_ret = delete(&request);
+        if (del_ret != 0) {
+            printf("Error: Failed to delete existing file (code %d)\n", del_ret);
+        } else {
+            printf("Old file deleted, writing new one...\n");
+            retcode = write(&request);
+        }
     }
 
+    // Check final result
     if (retcode == 0)
-        puts("Write success");
+        puts("✔ Write success");
     else if (retcode == 1)
-        puts("Error: File/folder name already exists");
+        puts("✗ Error: File/folder name already exists");
     else if (retcode == 2)
-        puts("Error: Invalid parent node index");
+        puts("✗ Error: Invalid parent node index");
+    else if (retcode == 3)
+        puts("✗ Error: File not found");
+    else if (retcode == -1)
+        puts("✗ Error: General filesystem error");
     else
-        puts("Error: Unknown error");
+        printf("✗ Error: Unknown error (code %d)\n", retcode);
+
 
     // Simpan hasil image kembali ke file storage
     fptr = fopen(argv[3], "wb");

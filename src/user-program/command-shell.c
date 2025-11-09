@@ -1,0 +1,399 @@
+// command-shell.c
+#include "header/filesystem/ext2.h"
+#include "command-shell.h"
+#include <stdbool.h>
+#include <stdint.h>
+
+#define BLOCK_COUNT 16
+
+// Shared buffer to reduce stack usage
+static uint8_t shared_buffer[2048];
+
+void syscall(uint32_t eax, uint32_t ebx, uint32_t ecx, uint32_t edx) {
+    __asm__ volatile("mov %0, %%ebx" : : "r"(ebx));
+    __asm__ volatile("mov %0, %%ecx" : : "r"(ecx));
+    __asm__ volatile("mov %0, %%edx" : : "r"(edx));
+    __asm__ volatile("mov %0, %%eax" : : "r"(eax));
+    __asm__ volatile("int $0x30");
+}
+
+char cwd[MAX_PATH_LEN] = "/";
+
+int8_t syscall_read(struct EXT2DriverRequest *req) {
+    int8_t ret;
+    syscall(0, (uint32_t)req, (uint32_t)&ret, 0);
+    return ret;
+}
+
+int8_t syscall_readdir(struct EXT2DriverRequest *req) {
+    int8_t ret;
+    syscall(1, (uint32_t)req, (uint32_t)&ret, 0);
+    return ret;
+}
+
+int8_t syscall_writefile(struct EXT2DriverRequest *req) {
+    int8_t ret;
+    syscall(2, (uint32_t)req, (uint32_t)&ret, 0);
+    return ret;
+}
+
+int8_t syscall_delete(struct EXT2DriverRequest *req) {
+    int8_t ret;
+    syscall(3, (uint32_t)req, (uint32_t)&ret, 0);
+    return ret;
+}
+
+void syscall_putchar(char c, uint32_t color) {
+    syscall(5, (uint32_t)(unsigned char)c, color, 0);
+}
+
+void syscall_puts(const char *s, uint32_t len, uint32_t color) {
+    syscall(6, (uint32_t)s, len, color);
+}
+
+char syscall_getchar(void) {
+    static char kb_buffer[256];
+    static int kb_index = 0;
+    static int kb_len = 0;
+    
+    if (kb_index >= kb_len) {
+        syscall(4, (uint32_t)kb_buffer, 0, 0);
+        kb_index = 0;
+        kb_len = 0;
+        while (kb_len < 256 && kb_buffer[kb_len] != '\0') kb_len++;
+        if (kb_len == 0) return '\0';
+    }
+    
+    return kb_buffer[kb_index++];
+}
+
+void user_puts(const char *s) {
+    syscall_puts(s, strlen_local(s), 0xF);
+}
+
+void user_putln(const char *s) {
+    user_puts(s);
+    syscall_puts("\n", 1, 0xF);
+}
+
+int read_line(char *buf, int maxlen) {
+    int i = 0;
+    while (i < maxlen - 1) {
+        char c = syscall_getchar();
+        if (c == '\r') continue;
+        if (c == '\n') break;
+        buf[i++] = c;
+        syscall_putchar(c, 0xF);
+    }
+    buf[i] = '\0';
+    syscall_putchar('\n', 0xF);
+    return i;
+}
+
+int strcmp_local(const char *a, const char *b) {
+    while (*a && (*a == *b)) { a++; b++; }
+    return (unsigned char)*a - (unsigned char)*b;
+}
+
+int strlen_local(const char *s) {
+    int n = 0;
+    while (s && *s++) n++;
+    return n;
+}
+
+void strcpy_local(char *dst, const char *src) {
+    while ((*dst++ = *src++));
+}
+
+void strcat_local(char *dst, const char *src) {
+    while (*dst) dst++;
+    while ((*dst++ = *src++));
+}
+
+void print(const char *s) {
+    syscall_puts(s, strlen_local(s), 0xF);
+}
+
+void println(const char *s) {
+    syscall_puts(s, strlen_local(s), 0xF);
+    syscall_puts("\n", 1, 0xF);
+}
+
+static void make_path(const char *name, char *out) {
+    if (name[0] == '/') {
+        strcpy_local(out, name);
+    } else {
+        strcpy_local(out, cwd);
+        if (cwd[strlen_local(cwd) - 1] != '/')
+            strcat_local(out, "/");
+        strcat_local(out, name);
+    }
+}
+
+int builtin_ls(char **argv, int argc) {
+    struct Ext2DirEntry entries[16];  // Reduced from 32
+    struct EXT2DriverRequest req = {
+        .name_len = strlen_local(cwd),
+        .buffer_size = sizeof(entries),
+        .buf = (uint8_t*)entries,
+    };
+    
+    for (int i = 0; i < req.name_len; i++)
+        req.name[i] = cwd[i];
+
+    int8_t ret = syscall_readdir(&req);
+    if (ret != 0) {
+        println("ls: failed to read directory");
+        return -1;
+    }
+
+    for (int i = 0; i < 16; i++) {
+        if (entries[i].inode != 0) {
+            for (int j = 0; j < entries[i].name_len; j++) {
+                syscall_putchar(entries[i].name[j], 0x0F);
+            }
+
+            if (entries[i].file_type == 2) {
+                syscall_putchar('/', 0x0E);  // Yellow /
+            }
+
+            print("  ");
+        }
+    }
+    println("");
+    return 0;
+}
+
+int builtin_cd(char **argv, int argc) {
+    if (argc < 2) {
+        println("Usage: cd <dir>");
+        return -1;
+    }
+
+    // Handle "cd ." - stay in current directory
+    if (strcmp_local(argv[1], ".") == 0) {
+        return 0;  // Do nothing, stay in current dir
+    }
+
+    // Handle "cd .."
+    if (strcmp_local(argv[1], "..") == 0) {
+        int len = strlen_local(cwd);
+        if (len > 1) {
+            // Find last slash
+            for (int i = len - 2; i >= 0; i--) {
+                if (cwd[i] == '/') {
+                    if (i == 0) {
+                        cwd[1] = '\0';  // Back to root: "/"
+                    } else {
+                        cwd[i] = '\0';  // Remove last component
+                    }
+                    break;
+                }
+            }
+        }
+        return 0;
+    }
+
+    // Build full path for other directories
+    char path[MAX_PATH_LEN];
+    make_path(argv[1], path);
+
+    // Verify directory exists
+    struct Ext2DirEntry entries[4];
+    struct EXT2DriverRequest req = {
+        .name_len = strlen_local(path),
+        .buffer_size = sizeof(entries),
+        .buf = (uint8_t*)entries,
+    };
+    
+    for (int i = 0; i < req.name_len; i++)
+        req.name[i] = path[i];
+
+    int8_t ret = syscall_readdir(&req);
+    
+    if (ret == 0) {
+        strcpy_local(cwd, path);
+        return 0;
+    } else {
+        println("cd: directory not found");
+        return -1;
+    }
+}
+
+int builtin_pwd(char **argv, int argc) {
+    println(cwd);
+    return 0;
+}
+
+int builtin_mkdir(char **argv, int argc) {
+    if (argc < 2) {
+        println("Usage: mkdir <name>");
+        return -1;
+    }
+
+    char path[MAX_PATH_LEN];
+    make_path(argv[1], path);
+
+    struct EXT2DriverRequest req = {
+        .is_directory = true,
+        .name_len = strlen_local(path),
+    };
+    
+    for (int i = 0; i < req.name_len; i++)
+        req.name[i] = path[i];
+
+    int8_t res = syscall_writefile(&req);
+    
+    if (res == 0) return 0;
+    else if (res == 1) println("mkdir: directory already exists");
+    else println("mkdir: failed to create directory");
+    return -1;
+}
+
+int builtin_cat(char **argv, int argc) {
+    if (argc < 2) {
+        println("Usage: cat <file>");
+        return -1;
+    }
+
+    char path[MAX_PATH_LEN];
+    make_path(argv[1], path);
+
+    struct EXT2DriverRequest req = {
+        .name_len = strlen_local(path),
+        .buf = shared_buffer,  // Use shared buffer
+        .buffer_size = sizeof(shared_buffer),
+    };
+    
+    for (int i = 0; i < req.name_len; i++)
+        req.name[i] = path[i];
+
+    int8_t res = syscall_read(&req);
+    
+    if (res == 0) {
+        for (uint32_t i = 0; i < req.buffer_size; i++) {
+            syscall_putchar((char)shared_buffer[i], 0x0F);
+        }
+        println("");
+        return 0;
+    } else if (res == 3) println("cat: file not found");
+    else if (res == 1) println("cat: target is a directory");
+    else println("cat: cannot read file");
+    return -1;
+}
+
+int builtin_rm(char **argv, int argc) {
+    if (argc < 2) {
+        println("Usage: rm <name>");
+        return -1;
+    }
+
+    char path[MAX_PATH_LEN];
+    make_path(argv[1], path);
+
+    struct EXT2DriverRequest req = {
+        .name_len = strlen_local(path),
+    };
+    
+    for (int i = 0; i < req.name_len; i++)
+        req.name[i] = path[i];
+
+    int8_t res = syscall_delete(&req);
+    
+    if (res == 0) return 0;
+    else if (res == 2) println("rm: directory not empty");
+    else if (res == 3) println("rm: file not found");
+    else println("rm: failed to remove");
+    return -1;
+}
+
+int builtin_echo(char **argv, int argc) {
+    for (int i = 1; i < argc; i++) {
+        print(argv[i]);
+        if (i < argc - 1) print(" ");
+    }
+    println("");
+    return 0;
+}
+
+int builtin_cp(char **argv, int argc) {
+    if (argc < 3) {
+        println("Usage: cp <source> <dest>");
+        return -1;
+    }
+
+    char src_path[MAX_PATH_LEN];
+    char dst_path[MAX_PATH_LEN];
+    make_path(argv[1], src_path);
+    make_path(argv[2], dst_path);
+
+    struct EXT2DriverRequest read_req = {
+        .name_len = strlen_local(src_path),
+        .buf = shared_buffer,  // Use shared buffer
+        .buffer_size = sizeof(shared_buffer),
+    };
+    
+    for (int i = 0; i < read_req.name_len; i++)
+        read_req.name[i] = src_path[i];
+
+    int8_t res = syscall_read(&read_req);
+    if (res != 0) {
+        println("cp: cannot read source file");
+        return -1;
+    }
+
+    struct EXT2DriverRequest write_req = {
+        .name_len = strlen_local(dst_path),
+        .is_directory = false,
+        .buf = shared_buffer,  // Use shared buffer
+        .buffer_size = read_req.buffer_size,
+    };
+    
+    for (int i = 0; i < write_req.name_len; i++)
+        write_req.name[i] = dst_path[i];
+
+    res = syscall_writefile(&write_req);
+    if (res != 0) {
+        println("cp: cannot write destination file");
+        return -1;
+    }
+
+    return 0;
+}
+
+int run_command(char **argv, int argc) {
+    if (argc == 0) return 0;
+
+    if (strcmp_local(argv[0], "ls") == 0) return builtin_ls(argv, argc);
+    if (strcmp_local(argv[0], "cd") == 0) return builtin_cd(argv, argc);
+    if (strcmp_local(argv[0], "pwd") == 0) return builtin_pwd(argv, argc);
+    if (strcmp_local(argv[0], "cat") == 0) return builtin_cat(argv, argc);
+    if (strcmp_local(argv[0], "mkdir") == 0) return builtin_mkdir(argv, argc);
+    if (strcmp_local(argv[0], "rm") == 0) return builtin_rm(argv, argc);
+    if (strcmp_local(argv[0], "echo") == 0) return builtin_echo(argv, argc);
+    if (strcmp_local(argv[0], "cp") == 0) return builtin_cp(argv, argc);
+    
+    if (strcmp_local(argv[0], "exit") == 0) {
+        println("bye!");
+        return 0;  // Fixed: added return
+    }
+
+    println("Unknown command");
+    return -1;
+}
+
+void run_pipeline(char *line) {
+    char *argv[8];
+    int argc = 0;
+    char *tok = line;
+
+    while (*tok && argc < 8) {
+        while (*tok == ' ') tok++;
+        if (!*tok) break;
+        argv[argc++] = tok;
+        while (*tok && *tok != ' ') tok++;
+        if (*tok) *tok++ = '\0';
+    }
+
+    run_command(argv, argc);
+}

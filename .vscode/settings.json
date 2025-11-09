@@ -6,6 +6,9 @@
         "disk.h": "c",
         "keyboard.h": "c",
         "portio.h": "c",
-        "interrupt.h": "c"
+        "interrupt.h": "c",
+        "paging.h": "c",
+        "compare": "c",
+        "cstdint": "c"
     },
 }

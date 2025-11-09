@@ -279,70 +279,34 @@ void syscall(struct InterruptFrame frame) {
             break;
         }
 
-        case 2: { /* write with path resolution */
-            struct EXT2DriverRequest kernel_request;
-            int8_t ret = -1;
-
-            struct EXT2DriverRequest *user_request = 
-                (struct EXT2DriverRequest *)(uintptr_t)frame.cpu.general.ebx;
-
-            if (!copy_from_user(&kernel_request, user_request, sizeof(kernel_request))) {
-                copy_to_user((void*)(uintptr_t)frame.cpu.general.ecx, &ret, sizeof(ret));
-                break;
+        case 2: { /* write/mkdir - with path parsing */
+            struct EXT2DriverRequest *user_req = 
+                (struct EXT2DriverRequest *)frame.cpu.general.ebx;
+            int8_t *ret_ptr = (int8_t *)frame.cpu.general.ecx;
+            
+            struct EXT2DriverRequest kernel_req;
+            // Copy request from user space
+            kernel_req = *user_req;  // Simplified copy
+            
+            // Parse path if it starts with /
+            if (kernel_req.name_len > 0 && kernel_req.name[0] == '/') {
+                // Path starts with /, extract basename
+                kernel_req.parent_inode = 2;  // Root directory
+                
+                // Find basename (skip leading /)
+                int name_start = 1;
+                int base_len = 0;
+                while (name_start < kernel_req.name_len && 
+                    kernel_req.name[name_start] != '/') {
+                    kernel_req.name[base_len] = kernel_req.name[name_start];
+                    base_len++;
+                    name_start++;
+                }
+                kernel_req.name_len = base_len;
             }
-
-            // Resolve path if needed
-            if (kernel_request.name_len > 0) {
-                char path[256];
-                if (kernel_request.name_len < 255) {
-                    for (int i = 0; i < kernel_request.name_len; i++)
-                        path[i] = kernel_request.name[i];
-                    path[kernel_request.name_len] = '\0';
-                    
-                    if (path[0] == '/') {
-                        uint32_t parent_ino;
-                        char basename[FS_MAX_FILENAME + 1];
-                        
-                        if (!resolve_parent_and_basename(path, &parent_ino, basename)) {
-                            ret = 3;
-                            copy_to_user((void*)(uintptr_t)frame.cpu.general.ecx, &ret, sizeof(ret));
-                            break;
-                        }
-                        
-                        kernel_request.parent_inode = parent_ino;
-                        kernel_request.name_len = strlen_kernel(basename);
-                        for (int i = 0; i < kernel_request.name_len; i++)
-                            kernel_request.name[i] = basename[i];
-                    }
-                }
-            }
-
-            enum { MAX_USER_WRITE_BUF = BLOCK_SIZE * 16 };
-            if (kernel_request.buffer_size > 0) {
-                if ((size_t)kernel_request.buffer_size > MAX_USER_WRITE_BUF) {
-                    ret = -2;
-                    copy_to_user((void*)(uintptr_t)frame.cpu.general.ecx, &ret, sizeof(ret));
-                    break;
-                }
-                if (!validate_user_ptr(kernel_request.buf, kernel_request.buffer_size)) {
-                    ret = -3;
-                    copy_to_user((void*)(uintptr_t)frame.cpu.general.ecx, &ret, sizeof(ret));
-                    break;
-                }
-
-                uint8_t kernel_buffer[MAX_USER_WRITE_BUF];
-                if (!copy_from_user(kernel_buffer, kernel_request.buf, kernel_request.buffer_size)) {
-                    ret = -4;
-                    copy_to_user((void*)(uintptr_t)frame.cpu.general.ecx, &ret, sizeof(ret));
-                    break;
-                }
-
-                kernel_request.buf = kernel_buffer;
-            }
-
-            ret = (int8_t) write(&kernel_request);
-
-            copy_to_user((void*)(uintptr_t)frame.cpu.general.ecx, &ret, sizeof(ret));
+            
+            int8_t retcode = write(&kernel_req);
+            *ret_ptr = retcode;
             break;
         }
 
