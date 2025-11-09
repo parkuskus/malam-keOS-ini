@@ -8,7 +8,7 @@
 #define FS_BLOCK_SIZE          512u
 #define FS_MAGIC               0xEF53
 #define FS_MAX_FILENAME        32
-#define FS_MAX_DIRECT_PTRS     20
+#define FS_MAX_DIRECT_PTRS     32
 #define FS_ROOT_INO            2
 
 /* DirEntry file_type */

@@ -344,14 +344,18 @@ int builtin_cp(char **argv, int argc) {
     make_path(argv[1], src_path);
     make_path(argv[2], dst_path);
 
+    // Allocate name buffer for source
+    static char src_name_buf[256];
+    int src_len = strlen_local(src_path);
+    for (int i = 0; i < src_len && i < 255; i++)
+        src_name_buf[i] = src_path[i];
+
     struct EXT2DriverRequest read_req = {
-        .name_len = strlen_local(src_path),
-        .buf = shared_buffer,  // Use shared buffer
+        .name = src_name_buf,  // Point to buffer!
+        .name_len = src_len,
+        .buf = shared_buffer,
         .buffer_size = sizeof(shared_buffer),
     };
-    
-    for (int i = 0; i < read_req.name_len; i++)
-        read_req.name[i] = src_path[i];
 
     int8_t res = syscall_read(&read_req);
     if (res != 0) {
@@ -359,15 +363,19 @@ int builtin_cp(char **argv, int argc) {
         return -1;
     }
 
+    // Allocate name buffer for destination
+    static char dst_name_buf[256];
+    int dst_len = strlen_local(dst_path);
+    for (int i = 0; i < dst_len && i < 255; i++)
+        dst_name_buf[i] = dst_path[i];
+
     struct EXT2DriverRequest write_req = {
-        .name_len = strlen_local(dst_path),
+        .name = dst_name_buf,  // Point to buffer!
+        .name_len = dst_len,
         .is_directory = false,
-        .buf = shared_buffer,  // Use shared buffer
+        .buf = shared_buffer,
         .buffer_size = read_req.buffer_size,
     };
-    
-    for (int i = 0; i < write_req.name_len; i++)
-        write_req.name[i] = dst_path[i];
 
     res = syscall_writefile(&write_req);
     if (res != 0) {
@@ -377,6 +385,223 @@ int builtin_cp(char **argv, int argc) {
 
     return 0;
 }
+
+int builtin_mv(char **argv, int argc) {
+    if (argc < 3) {
+        println("Usage: mv <source> <dest>");
+        return -1;
+    }
+
+    // Strategy: copy then delete
+    char src_path[MAX_PATH_LEN];
+    char dst_path[MAX_PATH_LEN];
+    make_path(argv[1], src_path);
+    make_path(argv[2], dst_path);
+
+    // Read source file
+    static char src_name_buf[256];
+    int src_len = strlen_local(src_path);
+    for (int i = 0; i < src_len && i < 255; i++)
+        src_name_buf[i] = src_path[i];
+
+    struct EXT2DriverRequest read_req = {
+        .name = src_name_buf,
+        .name_len = src_len,
+        .buf = shared_buffer,
+        .buffer_size = sizeof(shared_buffer),
+    };
+
+    int8_t res = syscall_read(&read_req);
+    if (res != 0) {
+        println("mv: cannot read source");
+        return -1;
+    }
+
+    // Write to destination
+    static char dst_name_buf[256];
+    int dst_len = strlen_local(dst_path);
+    for (int i = 0; i < dst_len && i < 255; i++)
+        dst_name_buf[i] = dst_path[i];
+
+    struct EXT2DriverRequest write_req = {
+        .name = dst_name_buf,
+        .name_len = dst_len,
+        .is_directory = false,
+        .buf = shared_buffer,
+        .buffer_size = read_req.buffer_size,
+    };
+
+    res = syscall_writefile(&write_req);
+    if (res != 0) {
+        println("mv: cannot write destination");
+        return -1;
+    }
+
+    // Delete source
+    struct EXT2DriverRequest del_req = {
+        .name = src_name_buf,
+        .name_len = src_len,
+    };
+
+    res = syscall_delete(&del_req);
+    if (res != 0) {
+        println("mv: cannot delete source");
+        return -1;
+    }
+
+    return 0;
+}
+
+
+// Recursive find helper
+static void find_recursive(const char *dir_path, const char *target, int target_len) {
+    static char name_buf[256];
+    int len = strlen_local(dir_path);
+    for (int i = 0; i < len && i < 255; i++)
+        name_buf[i] = dir_path[i];
+
+    struct Ext2DirEntry entries[32];
+    struct EXT2DriverRequest req = {
+        .name = name_buf,
+        .name_len = len,
+        .buffer_size = sizeof(entries),
+        .buf = (uint8_t*)entries,
+    };
+
+    // Zero buffer
+    for (int i = 0; i < 32; i++)
+        entries[i].inode = 0;
+
+    int8_t ret = syscall_readdir(&req);
+    if (ret != 0) return;
+
+    for (int i = 0; i < 32; i++) {
+        if (entries[i].inode == 0) continue;
+        
+        // Skip . and ..
+        if (entries[i].name[0] == '.' && 
+            (entries[i].name_len == 1 || 
+             (entries[i].name_len == 2 && entries[i].name[1] == '.')))
+            continue;
+
+        // Check if name matches target
+        if (entries[i].name_len == target_len) {
+            bool match = true;
+            for (int j = 0; j < target_len; j++) {
+                if (entries[i].name[j] != target[j]) {
+                    match = false;
+                    break;
+                }
+            }
+            
+            if (match) {
+                // Print full path
+                print(dir_path);
+                if (dir_path[len - 1] != '/') print("/");
+                for (int j = 0; j < entries[i].name_len; j++)
+                    syscall_putchar(entries[i].name[j], 0x0F);
+                println("");
+            }
+        }
+
+        // Recurse into directories
+        if (entries[i].file_type == 2) {
+            char subdir[MAX_PATH_LEN];
+            int pos = 0;
+            for (int j = 0; j < len && pos < MAX_PATH_LEN - 1; j++)
+                subdir[pos++] = dir_path[j];
+            if (subdir[pos - 1] != '/' && pos < MAX_PATH_LEN - 1)
+                subdir[pos++] = '/';
+            for (int j = 0; j < entries[i].name_len && pos < MAX_PATH_LEN - 1; j++)
+                subdir[pos++] = entries[i].name[j];
+            subdir[pos] = '\0';
+            
+            find_recursive(subdir, target, target_len);
+        }
+    }
+}
+
+int builtin_find(char **argv, int argc) {
+    if (argc < 2) {
+        println("Usage: find <name>");
+        return -1;
+    }
+
+    char *target = argv[1];
+    int target_len = strlen_local(target);
+    
+    find_recursive("/", target, target_len);
+    return 0;
+}
+
+int builtin_grep(char **argv, int argc) {
+    if (argc < 3) {
+        println("Usage: grep <pattern> <file>");
+        return -1;
+    }
+
+    char *pattern = argv[1];
+    int pattern_len = strlen_local(pattern);
+    
+    char path[MAX_PATH_LEN];
+    make_path(argv[2], path);
+
+    // Read file
+    static char name_buf[256];
+    int len = strlen_local(path);
+    for (int i = 0; i < len && i < 255; i++)
+        name_buf[i] = path[i];
+
+    struct EXT2DriverRequest req = {
+        .name = name_buf,
+        .name_len = len,
+        .buf = shared_buffer,
+        .buffer_size = sizeof(shared_buffer),
+    };
+
+    int8_t res = syscall_read(&req);
+    if (res != 0) {
+        println("grep: cannot read file");
+        return -1;
+    }
+
+    // Search line by line
+    uint32_t line_start = 0;
+    for (uint32_t i = 0; i < req.buffer_size; i++) {
+        if (shared_buffer[i] == '\n' || i == req.buffer_size - 1) {
+            // Check if pattern is in this line
+            uint32_t line_len = i - line_start;
+            bool found = false;
+            
+            for (uint32_t j = line_start; j <= i - pattern_len + 1; j++) {
+                bool match = true;
+                for (int k = 0; k < pattern_len; k++) {
+                    if (shared_buffer[j + k] != pattern[k]) {
+                        match = false;
+                        break;
+                    }
+                }
+                if (match) {
+                    found = true;
+                    break;
+                }
+            }
+
+            // Print line if pattern found
+            if (found) {
+                for (uint32_t j = line_start; j <= i; j++)
+                    syscall_putchar(shared_buffer[j], 0x0F);
+                if (shared_buffer[i] != '\n')
+                    println("");
+            }
+            
+            line_start = i + 1;
+        }
+    }
+
+    return 0;
+}
+
 
 int run_command(char **argv, int argc) {
     if (argc == 0) return 0;
@@ -389,6 +614,9 @@ int run_command(char **argv, int argc) {
     if (strcmp_local(argv[0], "rm") == 0) return builtin_rm(argv, argc);
     if (strcmp_local(argv[0], "echo") == 0) return builtin_echo(argv, argc);
     if (strcmp_local(argv[0], "cp") == 0) return builtin_cp(argv, argc);
+    if (strcmp_local(argv[0], "mv") == 0) return builtin_mv(argv, argc);
+    if (strcmp_local(argv[0], "find") == 0) return builtin_find(argv, argc);
+    if (strcmp_local(argv[0], "grep") == 0) return builtin_grep(argv, argc);
     
     if (strcmp_local(argv[0], "exit") == 0) {
         println("bye!");
