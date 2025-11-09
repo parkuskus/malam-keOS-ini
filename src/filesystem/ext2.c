@@ -412,7 +412,7 @@ static int walk_to_child(uint32_t dir_ino, const char *name, uint32_t name_len) 
     return dir_find_entry(dir_ino, name, name_len, 0,0,0);
 }
 
-static int resolve_path_to_inode(const char *path) {
+int resolve_path_to_inode(const char *path) {
     if (!path || path[0] != '/') return -1;
     if (is_root_path(path)) return FS_ROOT_INO;
 
@@ -441,7 +441,7 @@ static int resolve_path_to_inode(const char *path) {
     return (int)cur_ino;
 }
 
-static bool resolve_parent_and_basename(const char *path, uint32_t *parent_out, char *base_out) {
+bool resolve_parent_and_basename(const char *path, uint32_t *parent_out, char *base_out) {
     if (!path || path[0]!='/') return false;
     if (is_root_path(path)) return false;
 

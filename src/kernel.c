@@ -14,36 +14,12 @@
 extern void load_gdt(struct GDTR *);
 
 // ==== VGA text-mode constants ====
-#define VGA_ADDR ((volatile uint16_t *)0xB8000)
 #define VGA_COLS 80
 #define VGA_ROWS 25
 
 // attr default kalau mau ngebersihin baris (putih di atas hitam)
 #define ATTR_DEFAULT 0x0F
 
-static inline void fb_scroll_up(uint8_t lines)
-{
-    if (lines == 0)
-        return;
-    if (lines > VGA_ROWS)
-        lines = VGA_ROWS;
-
-    volatile uint16_t *vram = VGA_ADDR;
-    uint32_t keep = (VGA_ROWS - lines) * VGA_COLS; // jumlah sel yang “tetap”
-
-    // geser blok atas: copy dari baris `lines` ke baris 0
-    for (uint32_t i = 0; i < keep; i++)
-    {
-        vram[i] = vram[i + (uint32_t)lines * VGA_COLS];
-    }
-
-    // kosongkan baris terbawah yang baru
-    uint16_t blank = ((uint16_t)ATTR_DEFAULT << 8) | (uint8_t)' ';
-    for (uint32_t i = keep; i < (uint32_t)VGA_ROWS * VGA_COLS; i++)
-    {
-        vram[i] = blank;
-    }
-}
 
 void kernel_setup(void)
 {

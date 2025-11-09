@@ -47,6 +47,8 @@ void framebuffer_clear(void);
 
 extern uint8_t fb_cursor_row, fb_cursor_col;
 
+void fb_scroll_up(uint8_t lines);
+
 // Kernel-side print routine
 void fb_puts(uint8_t *row, uint8_t *col, const char *str, uint8_t color);
 

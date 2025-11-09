@@ -95,4 +95,7 @@ int32_t read_directory(struct EXT2DriverRequest *req);
 int32_t write(struct EXT2DriverRequest *req);
 int32_t delete(struct EXT2DriverRequest *req);
 
+int resolve_path_to_inode(const char *path);
+bool resolve_parent_and_basename(const char *path, uint32_t *parent_out, char *base_out);
+
 #endif /* EXT2_IF2130_H */
