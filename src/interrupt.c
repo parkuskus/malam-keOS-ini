@@ -37,6 +37,12 @@ static inline bool copy_to_user(void *dst_user, const void *src, size_t len) {
     return true;
 }
 
+static uint32_t strlen_kernel(const char *s) {
+    uint32_t n = 0;
+    while (s && s[n]) n++;
+    return n;
+}
+
 /* ==== PIC utils ==== */
 void io_wait(void)
 {
@@ -154,64 +160,176 @@ void print_uint32_hex(uint32_t val, uint8_t color) {
 void syscall(struct InterruptFrame frame) {
    
     switch (frame.cpu.general.eax) {
-        case 0:
-            *((int8_t*) frame.cpu.general.ecx) = read(
-                (struct EXT2DriverRequest*) frame.cpu.general.ebx
-            );
-            break;
-        case 1: { /* FS read_directory(): returns int8_t at user_ptr (ecx), arg = user EXT2DriverRequest* (ebx) */
+        case 0: { /* read with path resolution */
             struct EXT2DriverRequest kernel_req;
-            int8_t ret = -1; /* default error */
+            int8_t ret = -1;
 
-            struct EXT2DriverRequest *user_req = (struct EXT2DriverRequest *) (uintptr_t) frame.cpu.general.ebx;
+            struct EXT2DriverRequest *user_req = 
+                (struct EXT2DriverRequest *)frame.cpu.general.ebx;
+            
             if (!copy_from_user(&kernel_req, user_req, sizeof(kernel_req))) {
-                ret = -1; /* invalid user pointer */
-                copy_to_user((void*)(uintptr_t)frame.cpu.general.ecx, &ret, sizeof(ret));
+                copy_to_user((void*)(uintptr_t)frame.cpu.general.ecx, 
+                             &ret, sizeof(ret));
                 break;
             }
 
-            /* If the request includes a user buffer pointer that the read_directory uses, you must
-            handle it according to your read_directory semantics (here we assume read_directory
-            operates on the request struct itself and writes into user-supplied buffers internally).
-            If read_directory expects kernel-accessible buf, you must copy_to_user after. */
+            // Build path string from name array
+            char path[256];
+            if (kernel_req.name_len > 0 && kernel_req.name_len < 255) {
+                for (int i = 0; i < kernel_req.name_len; i++)
+                    path[i] = kernel_req.name[i];
+                path[kernel_req.name_len] = '\0';
+                
+                // If it's a full path, resolve it
+                if (path[0] == '/') {
+                    uint32_t parent_ino;
+                    char basename[FS_MAX_FILENAME + 1];
+                    
+                    if (!resolve_parent_and_basename(path, &parent_ino, basename)) {
+                        ret = 3;  // Not found
+                        copy_to_user((void*)(uintptr_t)frame.cpu.general.ecx, 
+                                     &ret, sizeof(ret));
+                        break;
+                    }
+                    
+                    // Update request with resolved parent + basename
+                    kernel_req.parent_inode = parent_ino;
+                    kernel_req.name_len = strlen_kernel(basename);
+                    for (int i = 0; i < kernel_req.name_len; i++)
+                        kernel_req.name[i] = basename[i];
+                }
+            }
 
-            ret = (int8_t) read_directory(&kernel_req);
-
-            /* Copy single-byte return value back to user */
-            copy_to_user((void*)(uintptr_t)frame.cpu.general.ecx, &ret, sizeof(ret));
+            // Allocate kernel buffer
+            uint8_t kernel_buffer[4096];
+            void *original_buf = kernel_req.buf;
+            uint32_t original_size = kernel_req.buffer_size;
+            
+            kernel_req.buf = kernel_buffer;
+            kernel_req.buffer_size = (original_size < sizeof(kernel_buffer)) 
+                                     ? original_size : sizeof(kernel_buffer);
+            
+            ret = (int8_t)read(&kernel_req);
+            
+            if (ret == 0 && kernel_req.buffer_size > 0) {
+                copy_to_user(original_buf, kernel_buffer, kernel_req.buffer_size);
+            }
+            
+            copy_to_user((void*)(uintptr_t)frame.cpu.general.ecx, 
+                         &ret, sizeof(ret));
             break;
         }
 
-        case 2: { /* FS write(): user provides EXT2DriverRequest* in ebx; return int8_t via ecx */
+        case 1: { /* read_directory with path resolution */
+            struct EXT2DriverRequest kernel_req;
+            int8_t ret = -1;
+
+            struct EXT2DriverRequest *user_req = 
+                (struct EXT2DriverRequest *)frame.cpu.general.ebx;
+            
+            if (!copy_from_user(&kernel_req, user_req, sizeof(kernel_req))) {
+                copy_to_user((void*)(uintptr_t)frame.cpu.general.ecx, 
+                            &ret, sizeof(ret));
+                break;
+            }
+
+            // Resolve path to inode if needed
+            if (kernel_req.name_len > 0) {
+                char path[256];
+                if (kernel_req.name_len < 255) {
+                    for (int i = 0; i < kernel_req.name_len; i++)
+                        path[i] = kernel_req.name[i];
+                    path[kernel_req.name_len] = '\0';
+                    
+                    if (path[0] == '/') {
+                        // Resolve full path to inode
+                        int ino = resolve_path_to_inode(path);
+                        if (ino < 0) {
+                            ret = 3;
+                            copy_to_user((void*)(uintptr_t)frame.cpu.general.ecx, 
+                                         &ret, sizeof(ret));
+                            break;
+                        }
+                        
+                        // List this directory
+                        kernel_req.parent_inode = (uint32_t)ino;
+                        kernel_req.name_len = 0;  // No child name
+                    }
+                }
+            }
+
+            // Allocate kernel buffer
+            struct Ext2DirEntry kernel_buffer[64];
+            void *original_buf = kernel_req.buf;
+            uint32_t original_size = kernel_req.buffer_size;
+            
+            kernel_req.buf = (uint8_t*)kernel_buffer;
+            kernel_req.buffer_size = sizeof(kernel_buffer);
+            
+            ret = (int8_t)read_directory(&kernel_req);
+            
+            if (ret == 0) {
+                uint32_t copy_size = (original_size < sizeof(kernel_buffer)) 
+                                    ? original_size : sizeof(kernel_buffer);
+                copy_to_user(original_buf, kernel_buffer, copy_size);
+            }
+            
+            copy_to_user((void*)(uintptr_t)frame.cpu.general.ecx, 
+                        &ret, sizeof(ret));
+            break;
+        }
+
+        case 2: { /* write with path resolution */
             struct EXT2DriverRequest kernel_request;
             int8_t ret = -1;
 
-            struct EXT2DriverRequest *user_request = (struct EXT2DriverRequest *)(uintptr_t)frame.cpu.general.ebx;
+            struct EXT2DriverRequest *user_request = 
+                (struct EXT2DriverRequest *)(uintptr_t)frame.cpu.general.ebx;
 
-            /* 1) copy request struct in */
             if (!copy_from_user(&kernel_request, user_request, sizeof(kernel_request))) {
                 copy_to_user((void*)(uintptr_t)frame.cpu.general.ecx, &ret, sizeof(ret));
                 break;
             }
 
-            /* 2) validate buffer size and copy the buffer data into kernel memory */
-            /* adjust MAX_USER_WRITE_BUF to suit your FS API */
-            enum { MAX_USER_WRITE_BUF = BLOCK_SIZE * 16 }; /* same as your earlier code */
+            // Resolve path if needed
+            if (kernel_request.name_len > 0) {
+                char path[256];
+                if (kernel_request.name_len < 255) {
+                    for (int i = 0; i < kernel_request.name_len; i++)
+                        path[i] = kernel_request.name[i];
+                    path[kernel_request.name_len] = '\0';
+                    
+                    if (path[0] == '/') {
+                        uint32_t parent_ino;
+                        char basename[FS_MAX_FILENAME + 1];
+                        
+                        if (!resolve_parent_and_basename(path, &parent_ino, basename)) {
+                            ret = 3;
+                            copy_to_user((void*)(uintptr_t)frame.cpu.general.ecx, &ret, sizeof(ret));
+                            break;
+                        }
+                        
+                        kernel_request.parent_inode = parent_ino;
+                        kernel_request.name_len = strlen_kernel(basename);
+                        for (int i = 0; i < kernel_request.name_len; i++)
+                            kernel_request.name[i] = basename[i];
+                    }
+                }
+            }
+
+            enum { MAX_USER_WRITE_BUF = BLOCK_SIZE * 16 };
             if (kernel_request.buffer_size > 0) {
                 if ((size_t)kernel_request.buffer_size > MAX_USER_WRITE_BUF) {
-                    /* buffer too large */
                     ret = -2;
                     copy_to_user((void*)(uintptr_t)frame.cpu.general.ecx, &ret, sizeof(ret));
                     break;
                 }
-                /* validate user pointer for buffer */
                 if (!validate_user_ptr(kernel_request.buf, kernel_request.buffer_size)) {
                     ret = -3;
                     copy_to_user((void*)(uintptr_t)frame.cpu.general.ecx, &ret, sizeof(ret));
                     break;
                 }
 
-                /* copy buffer */
                 uint8_t kernel_buffer[MAX_USER_WRITE_BUF];
                 if (!copy_from_user(kernel_buffer, kernel_request.buf, kernel_request.buffer_size)) {
                     ret = -4;
@@ -219,27 +337,51 @@ void syscall(struct InterruptFrame frame) {
                     break;
                 }
 
-                /* adjust kernel_request to point to kernel_buffer for kernel-side write() */
                 kernel_request.buf = kernel_buffer;
             }
 
-            /* 3) Call kernel write implementation */
             ret = (int8_t) write(&kernel_request);
 
-            /* 4) return result to user */
             copy_to_user((void*)(uintptr_t)frame.cpu.general.ecx, &ret, sizeof(ret));
             break;
         }
 
-        case 3: { /* FS delete(): arg = user EXT2DriverRequest* in ebx, return int8_t via ecx */
+        case 3: { /* delete with path resolution */
             struct EXT2DriverRequest kernel_req;
             int8_t ret = -1;
 
-            struct EXT2DriverRequest *user_req = (struct EXT2DriverRequest *)(uintptr_t)frame.cpu.general.ebx;
+            struct EXT2DriverRequest *user_req = 
+                (struct EXT2DriverRequest *)(uintptr_t)frame.cpu.general.ebx;
 
             if (!copy_from_user(&kernel_req, user_req, sizeof(kernel_req))) {
                 copy_to_user((void*)(uintptr_t)frame.cpu.general.ecx, &ret, sizeof(ret));
                 break;
+            }
+
+            // Resolve path
+            if (kernel_req.name_len > 0) {
+                char path[256];
+                if (kernel_req.name_len < 255) {
+                    for (int i = 0; i < kernel_req.name_len; i++)
+                        path[i] = kernel_req.name[i];
+                    path[kernel_req.name_len] = '\0';
+                    
+                    if (path[0] == '/') {
+                        uint32_t parent_ino;
+                        char basename[FS_MAX_FILENAME + 1];
+                        
+                        if (!resolve_parent_and_basename(path, &parent_ino, basename)) {
+                            ret = 3;
+                            copy_to_user((void*)(uintptr_t)frame.cpu.general.ecx, &ret, sizeof(ret));
+                            break;
+                        }
+                        
+                        kernel_req.parent_inode = parent_ino;
+                        kernel_req.name_len = strlen_kernel(basename);
+                        for (int i = 0; i < kernel_req.name_len; i++)
+                            kernel_req.name[i] = basename[i];
+                    }
+                }
             }
 
             ret = (int8_t) delete(&kernel_req);
@@ -252,7 +394,7 @@ void syscall(struct InterruptFrame frame) {
             break;
         case 5: { /* Text output putchar(): ebx = char value (low 8 bits), ecx = color */
             putchar(
-                *(char*)(frame.cpu.general.ebx),
+                (char)(frame.cpu.general.ebx),
                 frame.cpu.general.ecx
             );
             break;
