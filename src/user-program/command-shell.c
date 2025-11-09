@@ -131,15 +131,19 @@ static void make_path(const char *name, char *out) {
 }
 
 int builtin_ls(char **argv, int argc) {
-    struct Ext2DirEntry entries[16];  // Reduced from 32
+    struct Ext2DirEntry entries[16];
+    static char name_buf[256];
+    
+    int len = strlen_local(cwd);
+    for (int i = 0; i < len && i < 255; i++)
+        name_buf[i] = cwd[i];
+    
     struct EXT2DriverRequest req = {
-        .name_len = strlen_local(cwd),
+        .name = name_buf,  // Point to buffer!
+        .name_len = len,
         .buffer_size = sizeof(entries),
         .buf = (uint8_t*)entries,
     };
-    
-    for (int i = 0; i < req.name_len; i++)
-        req.name[i] = cwd[i];
 
     int8_t ret = syscall_readdir(&req);
     if (ret != 0) {
@@ -154,7 +158,7 @@ int builtin_ls(char **argv, int argc) {
             }
 
             if (entries[i].file_type == 2) {
-                syscall_putchar('/', 0x0E);  // Yellow /
+                syscall_putchar('/', 0x0E);
             }
 
             print("  ");
@@ -170,22 +174,19 @@ int builtin_cd(char **argv, int argc) {
         return -1;
     }
 
-    // Handle "cd ." - stay in current directory
     if (strcmp_local(argv[1], ".") == 0) {
-        return 0;  // Do nothing, stay in current dir
+        return 0;
     }
 
-    // Handle "cd .."
     if (strcmp_local(argv[1], "..") == 0) {
         int len = strlen_local(cwd);
         if (len > 1) {
-            // Find last slash
             for (int i = len - 2; i >= 0; i--) {
                 if (cwd[i] == '/') {
                     if (i == 0) {
-                        cwd[1] = '\0';  // Back to root: "/"
+                        cwd[1] = '\0';
                     } else {
-                        cwd[i] = '\0';  // Remove last component
+                        cwd[i] = '\0';
                     }
                     break;
                 }
@@ -194,20 +195,22 @@ int builtin_cd(char **argv, int argc) {
         return 0;
     }
 
-    // Build full path for other directories
     char path[MAX_PATH_LEN];
     make_path(argv[1], path);
 
-    // Verify directory exists
     struct Ext2DirEntry entries[4];
+    static char name_buf[256];
+    
+    int len = strlen_local(path);
+    for (int i = 0; i < len && i < 255; i++)
+        name_buf[i] = path[i];
+    
     struct EXT2DriverRequest req = {
-        .name_len = strlen_local(path),
+        .name = name_buf,  // Point to buffer!
+        .name_len = len,
         .buffer_size = sizeof(entries),
         .buf = (uint8_t*)entries,
     };
-    
-    for (int i = 0; i < req.name_len; i++)
-        req.name[i] = path[i];
 
     int8_t ret = syscall_readdir(&req);
     
@@ -231,16 +234,22 @@ int builtin_mkdir(char **argv, int argc) {
         return -1;
     }
 
+    static char name_buf[256];
     char path[MAX_PATH_LEN];
+    
+    // Build full path
     make_path(argv[1], path);
+    
+    int len = strlen_local(path);
+    for (int i = 0; i < len && i < 255; i++)
+        name_buf[i] = path[i];
 
     struct EXT2DriverRequest req = {
+        .parent_inode = 0,  // Let kernel parse the path
+        .name = name_buf,
+        .name_len = len,
         .is_directory = true,
-        .name_len = strlen_local(path),
     };
-    
-    for (int i = 0; i < req.name_len; i++)
-        req.name[i] = path[i];
 
     int8_t res = syscall_writefile(&req);
     
@@ -249,6 +258,7 @@ int builtin_mkdir(char **argv, int argc) {
     else println("mkdir: failed to create directory");
     return -1;
 }
+
 
 int builtin_cat(char **argv, int argc) {
     if (argc < 2) {
@@ -259,14 +269,17 @@ int builtin_cat(char **argv, int argc) {
     char path[MAX_PATH_LEN];
     make_path(argv[1], path);
 
+    static char name_buf[256];
+    int len = strlen_local(path);
+    for (int i = 0; i < len && i < 255; i++)
+        name_buf[i] = path[i];
+
     struct EXT2DriverRequest req = {
-        .name_len = strlen_local(path),
-        .buf = shared_buffer,  // Use shared buffer
+        .name = name_buf,  // Point to buffer!
+        .name_len = len,
+        .buf = shared_buffer,
         .buffer_size = sizeof(shared_buffer),
     };
-    
-    for (int i = 0; i < req.name_len; i++)
-        req.name[i] = path[i];
 
     int8_t res = syscall_read(&req);
     
@@ -291,12 +304,16 @@ int builtin_rm(char **argv, int argc) {
     char path[MAX_PATH_LEN];
     make_path(argv[1], path);
 
+    static char name_buf[256];
+    int len = strlen_local(path);
+    for (int i = 0; i < len && i < 255; i++)
+        name_buf[i] = path[i];
+
     struct EXT2DriverRequest req = {
-        .name_len = strlen_local(path),
+        .parent_inode = 0,  // Let kernel parse path
+        .name = name_buf,
+        .name_len = len,
     };
-    
-    for (int i = 0; i < req.name_len; i++)
-        req.name[i] = path[i];
 
     int8_t res = syscall_delete(&req);
     

@@ -55,6 +55,7 @@ void kernel_setup(void)
             fb_puts(&fb_cursor_row, &fb_cursor_col, "[fs] ERROR init\n", 0x0C);
     }
 
+    
     /* === [BARU] 7) Setup User Mode Execution === */
     fb_puts(&fb_cursor_row, &fb_cursor_col, "[exec] preparing user mode...\n", 0x0E);
 

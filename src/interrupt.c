@@ -37,11 +37,11 @@ static inline bool copy_to_user(void *dst_user, const void *src, size_t len) {
     return true;
 }
 
-static uint32_t strlen_kernel(const char *s) {
-    uint32_t n = 0;
-    while (s && s[n]) n++;
-    return n;
-}
+// static uint32_t strlen_kernel(const char *s) {
+//     uint32_t n = 0;
+//     while (s && s[n]) n++;
+//     return n;
+// }
 
 /* ==== PIC utils ==== */
 void io_wait(void)
@@ -160,199 +160,226 @@ void print_uint32_hex(uint32_t val, uint8_t color) {
 void syscall(struct InterruptFrame frame) {
    
     switch (frame.cpu.general.eax) {
-        case 0: { /* read with path resolution */
-            struct EXT2DriverRequest kernel_req;
-            int8_t ret = -1;
-
-            struct EXT2DriverRequest *user_req = 
-                (struct EXT2DriverRequest *)frame.cpu.general.ebx;
-            
-            if (!copy_from_user(&kernel_req, user_req, sizeof(kernel_req))) {
-                copy_to_user((void*)(uintptr_t)frame.cpu.general.ecx, 
-                             &ret, sizeof(ret));
-                break;
-            }
-
-            // Build path string from name array
-            char path[256];
-            if (kernel_req.name_len > 0 && kernel_req.name_len < 255) {
-                for (int i = 0; i < kernel_req.name_len; i++)
-                    path[i] = kernel_req.name[i];
-                path[kernel_req.name_len] = '\0';
-                
-                // If it's a full path, resolve it
-                if (path[0] == '/') {
-                    uint32_t parent_ino;
-                    char basename[FS_MAX_FILENAME + 1];
-                    
-                    if (!resolve_parent_and_basename(path, &parent_ino, basename)) {
-                        ret = 3;  // Not found
-                        copy_to_user((void*)(uintptr_t)frame.cpu.general.ecx, 
-                                     &ret, sizeof(ret));
-                        break;
-                    }
-                    
-                    // Update request with resolved parent + basename
-                    kernel_req.parent_inode = parent_ino;
-                    kernel_req.name_len = strlen_kernel(basename);
-                    for (int i = 0; i < kernel_req.name_len; i++)
-                        kernel_req.name[i] = basename[i];
-                }
-            }
-
-            // Allocate kernel buffer
-            uint8_t kernel_buffer[4096];
-            void *original_buf = kernel_req.buf;
-            uint32_t original_size = kernel_req.buffer_size;
-            
-            kernel_req.buf = kernel_buffer;
-            kernel_req.buffer_size = (original_size < sizeof(kernel_buffer)) 
-                                     ? original_size : sizeof(kernel_buffer);
-            
-            ret = (int8_t)read(&kernel_req);
-            
-            if (ret == 0 && kernel_req.buffer_size > 0) {
-                copy_to_user(original_buf, kernel_buffer, kernel_req.buffer_size);
-            }
-            
-            copy_to_user((void*)(uintptr_t)frame.cpu.general.ecx, 
-                         &ret, sizeof(ret));
-            break;
-        }
-
-        case 1: { /* read_directory with path resolution */
-            struct EXT2DriverRequest kernel_req;
-            int8_t ret = -1;
-
-            struct EXT2DriverRequest *user_req = 
-                (struct EXT2DriverRequest *)frame.cpu.general.ebx;
-            
-            if (!copy_from_user(&kernel_req, user_req, sizeof(kernel_req))) {
-                copy_to_user((void*)(uintptr_t)frame.cpu.general.ecx, 
-                            &ret, sizeof(ret));
-                break;
-            }
-
-            // Resolve path to inode if needed
-            if (kernel_req.name_len > 0) {
-                char path[256];
-                if (kernel_req.name_len < 255) {
-                    for (int i = 0; i < kernel_req.name_len; i++)
-                        path[i] = kernel_req.name[i];
-                    path[kernel_req.name_len] = '\0';
-                    
-                    if (path[0] == '/') {
-                        // Resolve full path to inode
-                        int ino = resolve_path_to_inode(path);
-                        if (ino < 0) {
-                            ret = 3;
-                            copy_to_user((void*)(uintptr_t)frame.cpu.general.ecx, 
-                                         &ret, sizeof(ret));
-                            break;
-                        }
-                        
-                        // List this directory
-                        kernel_req.parent_inode = (uint32_t)ino;
-                        kernel_req.name_len = 0;  // No child name
-                    }
-                }
-            }
-
-            // Allocate kernel buffer
-            struct Ext2DirEntry kernel_buffer[64];
-            void *original_buf = kernel_req.buf;
-            uint32_t original_size = kernel_req.buffer_size;
-            
-            kernel_req.buf = (uint8_t*)kernel_buffer;
-            kernel_req.buffer_size = sizeof(kernel_buffer);
-            
-            ret = (int8_t)read_directory(&kernel_req);
-            
-            if (ret == 0) {
-                uint32_t copy_size = (original_size < sizeof(kernel_buffer)) 
-                                    ? original_size : sizeof(kernel_buffer);
-                copy_to_user(original_buf, kernel_buffer, copy_size);
-            }
-            
-            copy_to_user((void*)(uintptr_t)frame.cpu.general.ecx, 
-                        &ret, sizeof(ret));
-            break;
-        }
-
-        case 2: { /* write/mkdir - with path parsing */
+        case 0: { /* read */
             struct EXT2DriverRequest *user_req = 
                 (struct EXT2DriverRequest *)frame.cpu.general.ebx;
             int8_t *ret_ptr = (int8_t *)frame.cpu.general.ecx;
             
             struct EXT2DriverRequest kernel_req;
-            // Copy request from user space
-            kernel_req = *user_req;  // Simplified copy
+            char kernel_name_buf[256];  // No static!
             
-            // Parse path if it starts with /
-            if (kernel_req.name_len > 0 && kernel_req.name[0] == '/') {
-                // Path starts with /, extract basename
-                kernel_req.parent_inode = 2;  // Root directory
-                
-                // Find basename (skip leading /)
-                int name_start = 1;
-                int base_len = 0;
-                while (name_start < kernel_req.name_len && 
-                    kernel_req.name[name_start] != '/') {
-                    kernel_req.name[base_len] = kernel_req.name[name_start];
-                    base_len++;
-                    name_start++;
+            // Copy fields
+            kernel_req.parent_inode = user_req->parent_inode;
+            kernel_req.is_directory = user_req->is_directory;
+            kernel_req.buffer_size = user_req->buffer_size;
+            kernel_req.buf = user_req->buf;
+            kernel_req.name_len = user_req->name_len;
+            
+            // Copy name string
+            char *user_name = user_req->name;
+            for (uint32_t i = 0; i < kernel_req.name_len && i < 255; i++) {
+                kernel_name_buf[i] = user_name[i];
+            }
+            kernel_req.name = kernel_name_buf;
+            
+            // Parse path if starts with /
+            if (kernel_req.name_len > 0 && kernel_name_buf[0] == '/') {
+                kernel_req.parent_inode = 2;
+                int new_len = 0;
+                for (int i = 1; i < kernel_req.name_len; i++) {
+                    kernel_name_buf[new_len++] = kernel_name_buf[i];
                 }
-                kernel_req.name_len = base_len;
+                kernel_req.name_len = new_len;
             }
             
-            int8_t retcode = write(&kernel_req);
-            *ret_ptr = retcode;
+            // Allocate kernel buffer for read data
+            uint8_t kernel_read_buf[4096];  // No static!
+            
+            // Zero it!
+            for (uint32_t i = 0; i < 4096; i++) {
+                kernel_read_buf[i] = 0;
+            }
+            
+            void *user_buf = kernel_req.buf;
+            kernel_req.buf = kernel_read_buf;
+            
+            int8_t ret = (int8_t)read(&kernel_req);
+            
+            // Copy data back to user
+            if (ret == 0 && kernel_req.buffer_size > 0) {
+                uint8_t *dst = (uint8_t *)user_buf;
+                for (uint32_t i = 0; i < kernel_req.buffer_size && i < 4096; i++) {
+                    dst[i] = kernel_read_buf[i];
+                }
+            }
+            
+            *ret_ptr = ret;
             break;
         }
 
-        case 3: { /* delete with path resolution */
-            struct EXT2DriverRequest kernel_req;
-            int8_t ret = -1;
 
+        case 1: { /* readdir */
             struct EXT2DriverRequest *user_req = 
-                (struct EXT2DriverRequest *)(uintptr_t)frame.cpu.general.ebx;
-
-            if (!copy_from_user(&kernel_req, user_req, sizeof(kernel_req))) {
-                copy_to_user((void*)(uintptr_t)frame.cpu.general.ecx, &ret, sizeof(ret));
-                break;
+                (struct EXT2DriverRequest *)frame.cpu.general.ebx;
+            int8_t *ret_ptr = (int8_t *)frame.cpu.general.ecx;
+            
+            struct EXT2DriverRequest kernel_req;
+            char kernel_name_buf[256];
+            
+            // Copy fields
+            kernel_req.parent_inode = user_req->parent_inode;
+            kernel_req.is_directory = user_req->is_directory;
+            kernel_req.buffer_size = user_req->buffer_size;
+            kernel_req.buf = user_req->buf;
+            kernel_req.name_len = user_req->name_len;
+            
+            // Copy name string
+            char *user_name = user_req->name;
+            for (uint32_t i = 0; i < kernel_req.name_len && i < 255; i++) {
+                kernel_name_buf[i] = user_name[i];
             }
-
-            // Resolve path
-            if (kernel_req.name_len > 0) {
-                char path[256];
-                if (kernel_req.name_len < 255) {
-                    for (int i = 0; i < kernel_req.name_len; i++)
-                        path[i] = kernel_req.name[i];
-                    path[kernel_req.name_len] = '\0';
-                    
-                    if (path[0] == '/') {
-                        uint32_t parent_ino;
-                        char basename[FS_MAX_FILENAME + 1];
-                        
-                        if (!resolve_parent_and_basename(path, &parent_ino, basename)) {
-                            ret = 3;
-                            copy_to_user((void*)(uintptr_t)frame.cpu.general.ecx, &ret, sizeof(ret));
-                            break;
-                        }
-                        
-                        kernel_req.parent_inode = parent_ino;
-                        kernel_req.name_len = strlen_kernel(basename);
-                        for (int i = 0; i < kernel_req.name_len; i++)
-                            kernel_req.name[i] = basename[i];
+            kernel_req.name = kernel_name_buf;
+            
+            // For readdir: paths like "/a" mean "list contents of /a"
+            // We need to resolve the path to get the directory's inode
+            if (kernel_req.name_len > 0 && kernel_name_buf[0] == '/') {
+                if (kernel_req.name_len == 1) {
+                    // Special case: "/" means list root
+                    kernel_req.parent_inode = 2;
+                    kernel_req.name_len = 0;
+                    kernel_req.name = NULL;
+                } else {
+                    // Path like "/a" - find inode of "a" in root
+                    kernel_req.parent_inode = 2;  // Start from root
+                    int new_len = 0;
+                    for (int i = 1; i < kernel_req.name_len; i++) {
+                        kernel_name_buf[new_len++] = kernel_name_buf[i];
                     }
+                    kernel_req.name_len = new_len;
+                    // Now parent=2 (root), name="a"
+                    // read_directory will find "a" and list its contents
                 }
             }
+            
+            // Allocate kernel buffer for dir entries
+            struct Ext2DirEntry kernel_dir_buf[64];
 
-            ret = (int8_t) delete(&kernel_req);
+            for (int i = 0; i < 64; i++) {
+                kernel_dir_buf[i].inode = 0;
+            }
 
-            copy_to_user((void*)(uintptr_t)frame.cpu.general.ecx, &ret, sizeof(ret));
+            void *user_buf = kernel_req.buf;
+            kernel_req.buf = (uint8_t*)kernel_dir_buf;
+            
+            int8_t ret = (int8_t)read_directory(&kernel_req);
+            
+            // Copy entries back to user
+            if (ret == 0) {
+                uint8_t *src = (uint8_t *)kernel_dir_buf;
+                uint8_t *dst = (uint8_t *)user_buf;
+                uint32_t copy_size = (kernel_req.buffer_size < sizeof(kernel_dir_buf)) 
+                                    ? kernel_req.buffer_size : sizeof(kernel_dir_buf);
+                for (uint32_t i = 0; i < copy_size; i++) {
+                    dst[i] = src[i];
+                }
+            }
+            
+            *ret_ptr = ret;
             break;
         }
+
+        case 2: { /* syscall_writefile */
+            struct EXT2DriverRequest *user_req = 
+                (struct EXT2DriverRequest *)frame.cpu.general.ebx;
+            int8_t *ret_ptr = (int8_t *)frame.cpu.general.ecx;
+            
+            struct EXT2DriverRequest kernel_req;
+            
+            // Copy fields
+            kernel_req.parent_inode = user_req->parent_inode;
+            kernel_req.is_directory = user_req->is_directory;
+            kernel_req.buffer_size = user_req->buffer_size;
+            kernel_req.buf = user_req->buf;
+            kernel_req.name_len = user_req->name_len;
+            
+            // CRITICAL FIX: Copy the NAME STRING from user space to kernel space
+            char kernel_name_buffer[256];  // Kernel-space buffer
+            char *user_name_ptr = user_req->name;  // User-space pointer
+            
+            for (uint32_t i = 0; i < kernel_req.name_len && i < 255; i++) {
+                kernel_name_buffer[i] = user_name_ptr[i];  // Copy byte by byte
+            }
+            kernel_name_buffer[kernel_req.name_len] = '\0';
+            
+            // Point kernel_req.name to our kernel buffer
+            kernel_req.name = kernel_name_buffer;
+            
+            // If parent_inode is 0 or name starts with /, assume root
+            if (kernel_req.parent_inode == 0 || 
+                (kernel_req.name_len > 0 && kernel_req.name[0] == '/')) {
+                kernel_req.parent_inode = 2;  // Root
+                
+                // Strip leading / from name
+                if (kernel_req.name[0] == '/') {
+                    int new_len = 0;
+                    for (int i = 1; i < kernel_req.name_len; i++) {
+                        kernel_name_buffer[new_len++] = kernel_name_buffer[i];
+                    }
+                    kernel_req.name_len = new_len;
+                }
+            }
+            
+            // Call write
+            int8_t retcode = write(&kernel_req);
+            
+            // Write return value back to user space
+            *ret_ptr = retcode;
+            
+            break;
+        }
+
+    case 3: { /* delete */
+        struct EXT2DriverRequest *user_req = 
+            (struct EXT2DriverRequest *)frame.cpu.general.ebx;
+        int8_t *ret_ptr = (int8_t *)frame.cpu.general.ecx;
+        
+        struct EXT2DriverRequest kernel_req;
+        char kernel_name_buffer[256];
+        
+        // Copy fields
+        kernel_req.parent_inode = user_req->parent_inode;
+        kernel_req.is_directory = user_req->is_directory;
+        kernel_req.buffer_size = user_req->buffer_size;
+        kernel_req.buf = user_req->buf;
+        kernel_req.name_len = user_req->name_len;
+        
+        // Copy name string
+        char *user_name_ptr = user_req->name;
+        for (uint32_t i = 0; i < kernel_req.name_len && i < 255; i++) {
+            kernel_name_buffer[i] = user_name_ptr[i];
+        }
+        kernel_req.name = kernel_name_buffer;
+        
+        // Parse path
+        if (kernel_req.parent_inode == 0 || 
+            (kernel_req.name_len > 0 && kernel_name_buffer[0] == '/')) {
+            kernel_req.parent_inode = 2;  // Root
+            
+            if (kernel_name_buffer[0] == '/') {
+                int new_len = 0;
+                for (int i = 1; i < kernel_req.name_len; i++) {
+                    kernel_name_buffer[new_len++] = kernel_name_buffer[i];
+                }
+                kernel_req.name_len = new_len;
+            }
+        }
+        
+        int8_t ret = (int8_t)delete(&kernel_req);
+        
+        *ret_ptr = ret;
+        break;
+    }
+
         case 4:
             get_keyboard_buffer((char*) frame.cpu.general.ebx);
             break;

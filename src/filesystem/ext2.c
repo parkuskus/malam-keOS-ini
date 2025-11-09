@@ -1,5 +1,6 @@
 #include "header/filesystem/ext2.h"
 #include "header/driver/disk.h"
+#include "header/text/framebuffer.h"
 #include <stdint.h>
 #include <stdbool.h>
 
@@ -375,10 +376,10 @@ static bool dir_add(uint32_t parent_ino,
 }
 
 
-static bool dir_remove(uint32_t dir_ino, const char *name)
+static bool dir_remove(uint32_t dir_ino, const char *name, uint8_t name_len)
 {
-    uint32_t name_len = strlen_local(name);
-    uint32_t lba, slot; struct Ext2DirEntry ent;
+    uint32_t lba, slot; 
+    struct Ext2DirEntry ent;
     int ino = dir_find_entry(dir_ino, name, name_len, &lba, &slot, &ent);
     if (ino < 0) return false;
 
@@ -943,7 +944,7 @@ bool ext2_delete(const char *path) {
         return false;
     }
 
-    if (!dir_remove(parent, base)) return false;
+    if (!dir_remove(parent, base, strlen_local(base))) return false;
     if (!free_inode((uint32_t)ino)) return false;
 
     return true;
@@ -1000,10 +1001,18 @@ int32_t read(struct EXT2DriverRequest *req) {
     if (!load_inode((uint32_t)child, &fi)) return -1;
     if ((fi.mode & EXT2_S_IFREG) == 0) return 1;
 
-    if (req->buffer_size < fi.size) return 2;
-
-    int n = ext2_read_file_inode((uint32_t)child, req->buf, fi.size, 0);
+    // Remove this check - read what fits in buffer
+    // if (req->buffer_size < fi.size) return 2;
+    
+    // Read up to buffer_size or file_size, whichever is smaller
+    uint32_t read_size = (req->buffer_size < fi.size) ? req->buffer_size : fi.size;
+    
+    int n = ext2_read_file_inode((uint32_t)child, req->buf, read_size, 0);
     if (n < 0) return -1;
+    
+    // Update buffer_size to actual bytes read
+    req->buffer_size = read_size;
+    
     return 0;
 }
 
@@ -1124,7 +1133,7 @@ int32_t delete(struct EXT2DriverRequest *req) {
     store_inode((uint32_t)ino, &node);
 
     // hapus entry dari parent
-    if (!dir_remove(req->parent_inode, req->name)) return -1;
+    if (!dir_remove(req->parent_inode, req->name, req->name_len)) return -1;
 
     // inode free
     if (!free_inode((uint32_t)ino)) return -1;
