@@ -238,10 +238,10 @@ void syscall(struct InterruptFrame frame) {
             for (uint32_t i = 0; i < kernel_req.name_len && i < 255; i++) {
                 kernel_name_buf[i] = user_name[i];
             }
+            kernel_name_buf[kernel_req.name_len] = '\0';
             kernel_req.name = kernel_name_buf;
             
-            // For readdir: paths like "/a" mean "list contents of /a"
-            // We need to resolve the path to get the directory's inode
+            // For readdir: resolve path to get the directory's inode
             if (kernel_req.name_len > 0 && kernel_name_buf[0] == '/') {
                 if (kernel_req.name_len == 1) {
                     // Special case: "/" means list root
@@ -249,15 +249,23 @@ void syscall(struct InterruptFrame frame) {
                     kernel_req.name_len = 0;
                     kernel_req.name = NULL;
                 } else {
-                    // Path like "/a" - find inode of "a" in root
-                    kernel_req.parent_inode = 2;  // Start from root
-                    int new_len = 0;
-                    for (int i = 1; i < kernel_req.name_len; i++) {
-                        kernel_name_buf[new_len++] = kernel_name_buf[i];
+                    // Path like "/parent/child" - resolve it to find the inode
+                    int dir_inode = resolve_path_to_inode(kernel_name_buf);
+                    
+                    if (dir_inode >= 0) {
+                        // Successfully found the directory - list it directly by inode
+                        kernel_req.parent_inode = (uint32_t)dir_inode;
+                        kernel_req.name_len = 0;
+                        kernel_req.name = NULL;
+                    } else {
+                        // Path not found - try old simple method as fallback
+                        kernel_req.parent_inode = 2;  // Start from root
+                        int new_len = 0;
+                        for (int i = 1; i < kernel_req.name_len; i++) {
+                            kernel_name_buf[new_len++] = kernel_name_buf[i];
+                        }
+                        kernel_req.name_len = new_len;
                     }
-                    kernel_req.name_len = new_len;
-                    // Now parent=2 (root), name="a"
-                    // read_directory will find "a" and list its contents
                 }
             }
             
@@ -314,18 +322,37 @@ void syscall(struct InterruptFrame frame) {
             // Point kernel_req.name to our kernel buffer
             kernel_req.name = kernel_name_buffer;
             
-            // If parent_inode is 0 or name starts with /, assume root
+            // If parent_inode is 0 or name starts with /, resolve the path
             if (kernel_req.parent_inode == 0 || 
                 (kernel_req.name_len > 0 && kernel_req.name[0] == '/')) {
-                kernel_req.parent_inode = 2;  // Root
                 
-                // Strip leading / from name
-                if (kernel_req.name[0] == '/') {
-                    int new_len = 0;
-                    for (int i = 1; i < kernel_req.name_len; i++) {
-                        kernel_name_buffer[new_len++] = kernel_name_buffer[i];
+                // Use path resolution to find parent inode and basename
+                char basename[FS_MAX_FILENAME + 1];
+                uint32_t parent_inode;
+                
+                if (resolve_parent_and_basename(kernel_name_buffer, &parent_inode, basename)) {
+                    // Successfully resolved path
+                    kernel_req.parent_inode = parent_inode;
+                    
+                    // Copy basename back to name buffer
+                    int i;
+                    for (i = 0; basename[i] && i < FS_MAX_FILENAME; i++) {
+                        kernel_name_buffer[i] = basename[i];
                     }
-                    kernel_req.name_len = new_len;
+                    kernel_name_buffer[i] = '\0';
+                    kernel_req.name_len = i;
+                } else {
+                    // Path resolution failed - just use root and strip leading /
+                    kernel_req.parent_inode = 2;
+                    
+                    if (kernel_req.name[0] == '/') {
+                        int new_len = 0;
+                        for (int i = 1; i < kernel_req.name_len && i < 255; i++) {
+                            kernel_name_buffer[new_len++] = kernel_name_buffer[i];
+                        }
+                        kernel_name_buffer[new_len] = '\0';
+                        kernel_req.name_len = new_len;
+                    }
                 }
             }
             
@@ -358,19 +385,40 @@ void syscall(struct InterruptFrame frame) {
         for (uint32_t i = 0; i < kernel_req.name_len && i < 255; i++) {
             kernel_name_buffer[i] = user_name_ptr[i];
         }
+        kernel_name_buffer[kernel_req.name_len] = '\0';
         kernel_req.name = kernel_name_buffer;
         
-        // Parse path
+        // Parse path - use path resolution
         if (kernel_req.parent_inode == 0 || 
             (kernel_req.name_len > 0 && kernel_name_buffer[0] == '/')) {
-            kernel_req.parent_inode = 2;  // Root
             
-            if (kernel_name_buffer[0] == '/') {
-                int new_len = 0;
-                for (int i = 1; i < kernel_req.name_len; i++) {
-                    kernel_name_buffer[new_len++] = kernel_name_buffer[i];
+            // Use path resolution to find parent inode and basename
+            char basename[FS_MAX_FILENAME + 1];
+            uint32_t parent_inode;
+            
+            if (resolve_parent_and_basename(kernel_name_buffer, &parent_inode, basename)) {
+                // Successfully resolved path
+                kernel_req.parent_inode = parent_inode;
+                
+                // Copy basename back to name buffer
+                int i;
+                for (i = 0; basename[i] && i < FS_MAX_FILENAME; i++) {
+                    kernel_name_buffer[i] = basename[i];
                 }
-                kernel_req.name_len = new_len;
+                kernel_name_buffer[i] = '\0';
+                kernel_req.name_len = i;
+            } else {
+                // Path resolution failed - just use root and strip leading /
+                kernel_req.parent_inode = 2;
+                
+                if (kernel_name_buffer[0] == '/') {
+                    int new_len = 0;
+                    for (int i = 1; i < kernel_req.name_len && i < 255; i++) {
+                        kernel_name_buffer[new_len++] = kernel_name_buffer[i];
+                    }
+                    kernel_name_buffer[new_len] = '\0';
+                    kernel_req.name_len = new_len;
+                }
             }
         }
         

@@ -1237,10 +1237,27 @@ int32_t delete(struct EXT2DriverRequest *req) {
         if (!dir_is_empty((uint32_t)ino)) return 2; // tak kosong
     }
 
-    // free semua blok data
+    // free semua blok data (direct blocks)
     for (int i=0;i<FS_MAX_DIRECT_PTRS;i++) {
         if (node.direct[i]) { free_block(node.direct[i]); node.direct[i]=0; }
     }
+    
+    // free indirect blocks if present (for files)
+    if (node.single_indirect != 0) {
+        uint32_t indirect_block[FS_BLOCK_SIZE / sizeof(uint32_t)];
+        if (read_block(node.single_indirect, indirect_block)) {
+            /* Free all data blocks pointed to by indirect block */
+            for (uint32_t i = 0; i < (FS_BLOCK_SIZE / sizeof(uint32_t)); i++) {
+                if (indirect_block[i] != 0) {
+                    free_block(indirect_block[i]);
+                }
+            }
+        }
+        /* Free the indirect block itself */
+        free_block(node.single_indirect);
+        node.single_indirect = 0;
+    }
+    
     node.size = 0; node.blocks = 0;
     store_inode((uint32_t)ino, &node);
 
