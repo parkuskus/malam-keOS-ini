@@ -82,8 +82,22 @@ int read_line(char *buf, int maxlen) {
         char c = syscall_getchar();
         if (c == '\r') continue;
         if (c == '\n') break;
-        buf[i++] = c;
-        syscall_putchar(c, 0xF);
+        if (c == '\t') continue;  // Ignore tab for now
+        
+        if (c == '\b') {
+            // Only allow backspace if we have characters to delete
+            if (i > 0) {
+                i--;
+                syscall_putchar('\b', 0xF);  // Send backspace to screen
+                syscall_putchar(' ', 0xF);   // Clear the character on screen
+                syscall_putchar('\b', 0xF);  // Move cursor back again
+            }
+            // If i == 0, ignore the backspace (can't delete prompt)
+        } else {
+            buf[i] = c;
+            i++;
+            syscall_putchar(c, 0xF);
+        }
     }
     buf[i] = '\0';
     syscall_putchar('\n', 0xF);
