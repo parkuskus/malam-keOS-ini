@@ -27,6 +27,8 @@ OBJS := \
 	$(BIN)/cpu/gdt.o \
 	$(BIN)/cpu/portio.o \
 	$(BIN)/text/framebuffer.o \
+	$(BIN)/text/video_player.o \
+	$(BIN)/text/video_frames.o \
 	$(BIN)/idt.o \
 	$(BIN)/interrupt.o \
 	$(BIN)/intsetup.o \
