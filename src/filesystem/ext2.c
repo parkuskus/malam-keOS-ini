@@ -102,6 +102,10 @@ static void zero_block(uint32_t lba) {
     write_block(lba, z);
 }
 
+/* Forward declarations for allocator functions */
+static bool alloc_block(uint32_t *out_lba);
+static bool free_block(uint32_t lba);
+
 /* =========================================================
  *  Inode load/store (linear)
  * ========================================================= */
@@ -123,6 +127,100 @@ static bool store_inode(uint32_t ino, const struct Ext2Inode *in) {
     if (!read_block(lba, blk)) return false;
     memcpy_local(blk + off, in, sizeof(*in));
     return write_block(lba, blk);
+}
+
+/* =========================================================
+ *  Indirect Block Support
+ * ========================================================= */
+#define PTRS_PER_BLOCK (FS_BLOCK_SIZE / sizeof(uint32_t))  /* 512 / 4 = 128 pointers */
+
+/* Get the LBA for a given file block index, supporting indirect blocks.
+ * Returns 0 if block doesn't exist yet.
+ * block_index: logical block number within the file (0, 1, 2, ...)
+ */
+static uint32_t get_file_block_lba(struct Ext2Inode *inode, uint32_t block_index) {
+    /* Direct blocks: 0 to (FS_MAX_DIRECT_PTRS - 1) */
+    if (block_index < FS_MAX_DIRECT_PTRS) {
+        return inode->direct[block_index];
+    }
+    
+    /* Single indirect blocks: FS_MAX_DIRECT_PTRS to (FS_MAX_DIRECT_PTRS + PTRS_PER_BLOCK - 1) */
+    uint32_t indirect_start = FS_MAX_DIRECT_PTRS;
+    uint32_t indirect_end = indirect_start + PTRS_PER_BLOCK;
+    
+    if (block_index < indirect_end) {
+        if (inode->single_indirect == 0) return 0;  /* No indirect block allocated */
+        
+        /* Read the indirect block */
+        uint32_t indirect_block[PTRS_PER_BLOCK];
+        if (!read_block(inode->single_indirect, indirect_block)) return 0;
+        
+        uint32_t indirect_index = block_index - indirect_start;
+        return indirect_block[indirect_index];
+    }
+    
+    /* Beyond single indirect - not supported yet */
+    return 0;
+}
+
+/* Allocate and map a block for a given file block index.
+ * Returns the LBA of the allocated block, or 0 on failure.
+ */
+static uint32_t allocate_file_block(struct Ext2Inode *inode, uint32_t block_index) {
+    /* Direct blocks */
+    if (block_index < FS_MAX_DIRECT_PTRS) {
+        if (inode->direct[block_index] != 0) {
+            return inode->direct[block_index];  /* Already allocated */
+        }
+        
+        uint32_t lba;
+        if (!alloc_block(&lba)) return 0;
+        zero_block(lba);
+        inode->direct[block_index] = lba;
+        inode->blocks++;
+        return lba;
+    }
+    
+    /* Single indirect blocks */
+    uint32_t indirect_start = FS_MAX_DIRECT_PTRS;
+    uint32_t indirect_end = indirect_start + PTRS_PER_BLOCK;
+    
+    if (block_index < indirect_end) {
+        /* Allocate indirect block if not present */
+        if (inode->single_indirect == 0) {
+            uint32_t ind_lba;
+            if (!alloc_block(&ind_lba)) return 0;
+            zero_block(ind_lba);
+            inode->single_indirect = ind_lba;
+            inode->blocks++;
+        }
+        
+        /* Read indirect block */
+        uint32_t indirect_block[PTRS_PER_BLOCK];
+        if (!read_block(inode->single_indirect, indirect_block)) return 0;
+        
+        uint32_t indirect_index = block_index - indirect_start;
+        
+        /* Check if data block already allocated */
+        if (indirect_block[indirect_index] != 0) {
+            return indirect_block[indirect_index];
+        }
+        
+        /* Allocate new data block */
+        uint32_t data_lba;
+        if (!alloc_block(&data_lba)) return 0;
+        zero_block(data_lba);
+        
+        /* Update indirect block */
+        indirect_block[indirect_index] = data_lba;
+        if (!write_block(inode->single_indirect, indirect_block)) return 0;
+        
+        inode->blocks++;
+        return data_lba;
+    }
+    
+    /* Beyond single indirect - not supported */
+    return 0;
 }
 
 /* =========================================================
@@ -671,7 +769,7 @@ static bool ext2_create_file_at(uint32_t parent, const char *name, uint8_t name_
     return true;
 }
 
-// write by inode (direct pointers only)
+// write by inode (supports indirect blocks)
 static bool ext2_write_file_inode(uint32_t ino, const void *buf, uint32_t size, uint32_t off) {
     struct Ext2Inode fi;
     if (!load_inode(ino, &fi)) return false;
@@ -684,18 +782,11 @@ static bool ext2_write_file_inode(uint32_t ino, const void *buf, uint32_t size, 
     while (pos < end) {
         uint32_t bi  = pos / FS_BLOCK_SIZE;
         uint32_t bo  = pos % FS_BLOCK_SIZE;
-        if (bi >= FS_MAX_DIRECT_PTRS) return false; // fail rapi bila > direct
+        
+        /* Allocate block if needed (supports indirect) */
+        uint32_t lba = allocate_file_block(&fi, bi);
+        if (lba == 0) return false;  /* Failed to allocate */
 
-        if (fi.direct[bi] == 0) {
-            uint32_t lba;
-            if (!alloc_block(&lba)) return false;
-            fi.direct[bi] = lba;
-            fi.blocks++;
-            // zero block baru
-            zero_block(lba);
-        }
-
-        uint32_t lba = fi.direct[bi];
         uint8_t blk[FS_BLOCK_SIZE];
         if (!read_block(lba, blk)) return false;
 
@@ -712,7 +803,7 @@ static bool ext2_write_file_inode(uint32_t ino, const void *buf, uint32_t size, 
     return store_inode(ino, &fi);
 }
 
-// read by inode
+// read by inode (supports indirect blocks)
 static int ext2_read_file_inode(uint32_t ino, void *buf, uint32_t size, uint32_t off) {
     struct Ext2Inode fi;
     if (!load_inode(ino, &fi)) return -1;
@@ -729,10 +820,11 @@ static int ext2_read_file_inode(uint32_t ino, void *buf, uint32_t size, uint32_t
     while (pos < end) {
         uint32_t bi  = pos / FS_BLOCK_SIZE;
         uint32_t bo  = pos % FS_BLOCK_SIZE;
-        if (bi >= FS_MAX_DIRECT_PTRS) break;
-        if (fi.direct[bi] == 0) break;
+        
+        /* Get block LBA (supports indirect) */
+        uint32_t lba = get_file_block_lba(&fi, bi);
+        if (lba == 0) break;  /* Block doesn't exist (sparse or error) */
 
-        uint32_t lba = fi.direct[bi];
         uint8_t blk[FS_BLOCK_SIZE];
         if (!read_block(lba, blk)) break;
 
@@ -819,13 +911,9 @@ bool ext2_create_file(const char *path) {
 }
 
 static bool ensure_block_for_file(struct Ext2Inode *fi, uint32_t block_index) {
-    if (block_index >= FS_MAX_DIRECT_PTRS) return false;
-    if (fi->direct[block_index] != 0) return true;
-    uint32_t lba;
-    if (!alloc_block(&lba)) return false;
-    fi->direct[block_index] = lba;
-    fi->blocks++;
-    return true;
+    /* Use the new allocate_file_block which supports indirect blocks */
+    uint32_t lba = allocate_file_block(fi, block_index);
+    return (lba != 0);
 }
 
 bool ext2_write_file(const char *path, const void *buf, uint32_t size, uint32_t off) {
@@ -844,11 +932,13 @@ bool ext2_write_file(const char *path, const void *buf, uint32_t size, uint32_t 
     while (pos < end) {
         uint32_t bi  = pos / FS_BLOCK_SIZE;        /* block index in file */
         uint32_t bo  = pos % FS_BLOCK_SIZE;        /* offset inside block */
-        if (bi >= FS_MAX_DIRECT_PTRS) break;       /* habis direct */
 
         if (!ensure_block_for_file(&fi, bi)) return false;
 
-        uint32_t lba = fi.direct[bi];
+        /* Get the LBA (now supports indirect) */
+        uint32_t lba = get_file_block_lba(&fi, bi);
+        if (lba == 0) return false;
+
         uint8_t  blk[FS_BLOCK_SIZE];
         if (!read_block(lba, blk)) return false;
 
@@ -889,11 +979,11 @@ int ext2_read_file(const char *path, void *buf, uint32_t size, uint32_t off) {
     while (pos < end) {
         uint32_t bi  = pos / FS_BLOCK_SIZE;
         uint32_t bo  = pos % FS_BLOCK_SIZE;
-        if (bi >= FS_MAX_DIRECT_PTRS) break;
 
-        if (fi.direct[bi] == 0) break; /* sparse tidak didukung */
+        /* Get block LBA (supports indirect) */
+        uint32_t lba = get_file_block_lba(&fi, bi);
+        if (lba == 0) break; /* sparse tidak didukung */
 
-        uint32_t lba = fi.direct[bi];
         uint8_t blk[FS_BLOCK_SIZE];
         if (!read_block(lba, blk)) break;
 
@@ -926,18 +1016,40 @@ bool ext2_delete(const char *path) {
     if (node.mode & EXT2_S_IFDIR) {
         if (!dir_is_empty((uint32_t)ino)) return false;
 
+        /* Free direct blocks */
         for (int i=0;i<FS_MAX_DIRECT_PTRS;i++) {
             if (node.direct[i]) { free_block(node.direct[i]); node.direct[i]=0; }
         }
+        
+        /* Note: directories don't use indirect blocks in this implementation */
+        
         node.size = 0; node.blocks = 0;
         store_inode((uint32_t)ino, &node);
 
         struct Ext2Inode p;
         if (load_inode(parent, &p)) { if (p.links_count) p.links_count--; store_inode(parent, &p); }
     } else if (node.mode & EXT2_S_IFREG) {
+        /* Free direct blocks */
         for (int i=0;i<FS_MAX_DIRECT_PTRS;i++) {
             if (node.direct[i]) { free_block(node.direct[i]); node.direct[i]=0; }
         }
+        
+        /* Free indirect blocks if present */
+        if (node.single_indirect != 0) {
+            uint32_t indirect_block[FS_BLOCK_SIZE / sizeof(uint32_t)];
+            if (read_block(node.single_indirect, indirect_block)) {
+                /* Free all data blocks pointed to by indirect block */
+                for (uint32_t i = 0; i < (FS_BLOCK_SIZE / sizeof(uint32_t)); i++) {
+                    if (indirect_block[i] != 0) {
+                        free_block(indirect_block[i]);
+                    }
+                }
+            }
+            /* Free the indirect block itself */
+            free_block(node.single_indirect);
+            node.single_indirect = 0;
+        }
+        
         node.size = 0; node.blocks = 0;
         store_inode((uint32_t)ino, &node);
     } else {
