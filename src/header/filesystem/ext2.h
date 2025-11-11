@@ -8,8 +8,15 @@
 #define FS_BLOCK_SIZE          512u
 #define FS_MAGIC               0xEF53
 #define FS_MAX_FILENAME        32
-#define FS_MAX_DIRECT_PTRS     32
+#define FS_MAX_DIRECT_PTRS     12
 #define FS_ROOT_INO            2
+
+/* File size limits:
+ * - Direct blocks: 12 × 512 = 6 KB
+ * - Single indirect: 128 × 512 = 64 KB
+ * - Total max file size: 6 KB + 64 KB = 70 KB
+ * (Indirect block holds 512/4 = 128 pointers)
+ */
 
 /* DirEntry file_type */
 #define EXT2_FT_REG 1

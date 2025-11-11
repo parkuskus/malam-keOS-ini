@@ -144,3 +144,10 @@ $(DISK_IMG):
 clean:
 	rm -rf $(BIN)/*
 	@echo "Clean"
+
+# bikin ulang all the way
+ulang: clean disk user-shell insert-shell run
+ 
+# compile semua tpi disknya sama
+hantam: disk user-shell insert-shell run
+
