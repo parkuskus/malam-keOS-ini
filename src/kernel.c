@@ -5,6 +5,7 @@
 #include "header/cpu/gdt.h"
 #include "header/kernel-entrypoint.h"
 #include "header/text/framebuffer.h"
+#include "header/text/video_player.h"
 #include "header/idt.h"
 #include "header/interrupt.h"
 #include "header/keyboard.h"
@@ -23,6 +24,9 @@ extern void load_gdt(struct GDTR *);
 
 void kernel_setup(void)
 {
+    // Display boot video animation!
+    play_ascii_video(0, 0, 0x6);
+    
     // 0) GDT
     gdt_init();
     load_gdt(&_gdt_gdtr);
