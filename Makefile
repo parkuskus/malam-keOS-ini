@@ -1,155 +1,95 @@
-# ==== TOOLCHAIN (host gcc 32-bit). Kalau pakai cross, ganti CC/LD ke i386-elf-* dan hapus -m32
-CC   := gcc
-AS   := nasm
-LD   := ld
+# Compiler & linker for Apple Silicon
+ASM = nasm
+LIN = ld.lld
+CC = clang
+ISO = mkisofs
 
-# ==== PATHS
-SRC  := src
-BIN  := bin
-ISO  := $(BIN)/iso
-GRUB := $(ISO)/boot/grub
+# Directory
+SOURCE_FOLDER = src
+OUTPUT_FOLDER = bin
+KIT_FOLDER = .kit
+ISO_NAME = OS2025
 
-# ==== FLAGS
-CFLAGS := -m32 -ffreestanding -fshort-wchar -g -nostdlib -fno-builtin -fno-stack-protector \
-          -nostartfiles -nodefaultlibs -Wall -Wextra -Werror -Isrc -Iheader
-AFLAGS := -f elf32 -g -F dwarf
-LFLAGS := -m elf_i386 -T $(SRC)/linker.ld
-
-# ==== FILES
-KERNEL_ELF := $(BIN)/kernel
-ISO_FILE   := $(BIN)/OS2025.iso
-DISK_IMG   := $(BIN)/disk.img  # HDD image untuk test driver disk
-
-# ==== OBJECTS
-OBJS := \
-	$(BIN)/kernel.o \
-	$(BIN)/kernel-entrypoint.o \
-	$(BIN)/cpu/gdt.o \
-	$(BIN)/cpu/portio.o \
-	$(BIN)/text/framebuffer.o \
-	$(BIN)/text/video_player.o \
-	$(BIN)/text/video_frames.o \
-	$(BIN)/idt.o \
-	$(BIN)/interrupt.o \
-	$(BIN)/intsetup.o \
-	$(BIN)/keyboard.o \
-	$(BIN)/driver/disk.o \
-	$(BIN)/filesystem/ext2.o \
-	$(BIN)/memory/paging.o \
-	$(BIN)/stdlib/string.o
-
-# ==== PHONY
-.PHONY: build just-build run iso clean dirs disk inserter user-shell insert-shell
-
-# VSCode biasanya panggil "build". Ini akan build & RUN qemu.
-build: run
-
-# Build tanpa run (kalau butuh)
-just-build: iso
-	@echo "Build selesai: $(ISO_FILE)"
-
-# Jalankan QEMU
-run: iso disk
-	qemu-system-i386 -cdrom $(ISO_FILE) -drive file=$(strip $(DISK_IMG)),format=raw,if=ide,media=disk
-
-# Buat ISO bootable
-iso: $(KERNEL_ELF) $(SRC)/menu.lst other/grub1 | dirs
-	cp $(BIN)/kernel    $(ISO)/boot/
-	cp other/grub1     $(GRUB)/
-	cp $(SRC)/menu.lst $(GRUB)/
-	@if command -v genisoimage >/dev/null 2>&1; then \
-	  genisoimage -R -b boot/grub/grub1 -no-emul-boot -boot-load-size 4 \
-	    -A os -input-charset utf8 -quiet -boot-info-table \
-	    -o $(ISO_FILE) $(ISO); \
-	elif command -v mkisofs >/dev/null 2>&1; then \
-	  mkisofs -R -b boot/grub/grub1 -no-emul-boot -boot-load-size 4 \
-	    -A os -input-charset utf8 -quiet -boot-info-table \
-	    -o $(ISO_FILE) $(ISO); \
-	else \
-	  echo "ERROR: genisoimage/mkisofs tidak ditemukan"; exit 1; \
-	fi
-	@echo "ISO dibuat: $(ISO_FILE)"
-
-# Link kernel ELF
-$(KERNEL_ELF): $(OBJS) | dirs
-	$(LD) $(LFLAGS) $(OBJS) -o $(KERNEL_ELF)
-	@echo "✔ Linked -> $(KERNEL_ELF)"
-
-# ==== Compile & Assemble rules
-$(BIN)/%.o: $(SRC)/%.c | dirs
-	$(CC) $(CFLAGS) -c $< -o $@
-
-$(BIN)/%.o: $(SRC)/%.s | dirs
-	$(AS) $(AFLAGS) $< -o $@
-
-# === khusus ext2: relax warning
-$(BIN)/filesystem/ext2.o: CFLAGS += -Wno-unused-function -Wno-unused-parameter -Wno-error=unused-function -Wno-error=unused-parameter
-
-# ==== Pastikan semua folder ada
-dirs:
-	@mkdir -p $(BIN) \
-	         $(BIN)/cpu \
-	         $(BIN)/text \
-	         $(BIN)/driver \
-	         $(BIN)/filesystem \
-	         $(BIN)/memory \
-	         $(BIN)/user-mode \
-	         $(BIN)/user-program \
-			 $(BIN)/stdlib \
-	         $(ISO)/boot \
-	         $(GRUB)
-
-# ==== Build Inserter (untuk host, bukan kernel)
-inserter:
-	@$(CC) -Wno-builtin-declaration-mismatch -g -Isrc -Iheader \
-		src/stdlib/string.c \
-		src/filesystem/ext2.c \
-		src/user-mode/external-inserter.c \
-		-o bin/inserter
-	@echo "✔ Inserter build selesai -> bin/inserter"
-
-# ==== Build simple user program (shell)
-user-shell:
-	@$(AS) $(AFLAGS) src/user-program/crt0.s -o crt0.o
-	@$(CC) -m32 -ffreestanding -nostdlib -fno-pie -Iheader -Isrc -c src/user-program/user-shell.c -o user-shell.o
-	@$(CC) -m32 -ffreestanding -nostdlib -fno-pie -Iheader -Isrc -c src/user-program/command-shell.c -o command-shell.o
-	@$(CC) -m32 -ffreestanding -nostdlib -fno-pie -Iheader -Isrc -c src/stdlib/string.c -o string.o
-
-	@$(LD) -T src/user-program/user-linker.ld -m elf_i386 --oformat=binary \
-		crt0.o user-shell.o command-shell.o string.o -o bin/shell
-	@echo "✔ Linked -> bin/shell (flat binary user program)"
-
-	@$(LD) -T src/user-program/user-linker.ld -m elf_i386 --oformat=elf32-i386 \
-		crt0.o user-shell.o command-shell.o string.o -o bin/shell_elf
-	@echo "✔ Linked -> bin/shell_elf (ELF32 debug version)"
-
-	@size --target=binary bin/shell
-	@rm -f *.o
+# Flags
+WARNING_CFLAG = -Wall -Wextra -Werror
+DEBUG_CFLAG = -fshort-wchar -g
+STRIP_CFLAG = -nostdlib -fno-stack-protector -nodefaultlibs -ffreestanding -mno-sse -mno-avx
+TARGET_CFLAG = --target=i386-elf -m32
+CFLAGS = $(DEBUG_CFLAG) $(WARNING_CFLAG) $(STRIP_CFLAG) $(TARGET_CFLAG) -c -I$(SOURCE_FOLDER)
+AFLAGS = -f elf32 -g -F dwarf
+LFLAGS = -T $(SOURCE_FOLDER)/linker.ld --oformat elf32-i386
 
 
-# ==== Insert shell ke dalam filesystem (EXT2)
-insert-shell: inserter user-shell disk
-	@echo "Inserting shell into root directory..."
-	@cd bin && ./inserter shell 2 disk.img
-	@echo "✔ Done writing image: bin/disk.img"
+# Auto-detect all C files in src and its subdirectories
+C_SOURCES = $(shell find $(SOURCE_FOLDER) -name '*.c')
+C_OBJECTS = $(patsubst $(SOURCE_FOLDER)/%.c, $(OUTPUT_FOLDER)/%.o, $(C_SOURCES))
 
-# ==== Disk image (otomatis dibuat jika belum ada)
-disk: $(DISK_IMG)
+# Auto-detect all C files in .kit folder
+# KIT_C_SOURCES = $(shell find $(KIT_FOLDER) -name '*.c' 2>/dev/null)
+# KIT_C_OBJECTS = $(patsubst $(KIT_FOLDER)/%.c, $(OUTPUT_FOLDER)/kit_%.o, $(KIT_C_SOURCES))
 
-$(DISK_IMG):
-	@if [ ! -f $(DISK_IMG) ]; then \
-	  echo "Membuat $(DISK_IMG) (16 MiB)..."; \
-	  dd if=/dev/zero of=$(DISK_IMG) bs=1M count=16 >/dev/null 2>&1; \
-	fi
+# Assembly files from src folder (both .s and .S extensions)
+ASM_SOURCES = $(shell find $(SOURCE_FOLDER) -name '*.s' -o -name '*.S' 2>/dev/null)
+ASM_OBJECTS = $(patsubst $(SOURCE_FOLDER)/%.s, $(OUTPUT_FOLDER)/%.o, $(patsubst $(SOURCE_FOLDER)/%.S, $(OUTPUT_FOLDER)/%.o, $(ASM_SOURCES)))
 
-# ==== Bersih-bersih
+# All objects
+ALL_OBJECTS = $(ASM_OBJECTS) $(C_OBJECTS)
+
+.PHONY: all build clean run iso kernel
+
+run: all
+	@qemu-system-i386 -cdrom $(OUTPUT_FOLDER)/$(ISO_NAME).iso
+
+all: build
+
+build: iso
+
 clean:
-	rm -rf $(BIN)/*
-	@echo "Clean"
+	rm -rf $(OUTPUT_FOLDER)/*.o $(OUTPUT_FOLDER)/*.iso $(OUTPUT_FOLDER)/kernel
+	find $(OUTPUT_FOLDER) -name '*.o' -delete 2>/dev/null || true
 
-# bikin ulang all the way
-ulang: clean disk user-shell insert-shell run
- 
-# compile semua tpi disknya sama
-hantam: disk user-shell insert-shell run
+# Create necessary directories
+$(OUTPUT_FOLDER):
+	@mkdir -p $(OUTPUT_FOLDER)
 
+# Compile assembly files
+$(OUTPUT_FOLDER)/%.o: $(SOURCE_FOLDER)/%.s | $(OUTPUT_FOLDER)
+	@mkdir -p $(dir $@)
+	@echo "Assembling $<..."
+	@$(ASM) $(AFLAGS) $< -o $@
+
+# Compile C files from src
+$(OUTPUT_FOLDER)/%.o: $(SOURCE_FOLDER)/%.c | $(OUTPUT_FOLDER)
+	@mkdir -p $(dir $@)
+	@echo "Compiling $<..."
+	@$(CC) $(CFLAGS) $< -o $@
+
+# Compile C files from .kit folder
+$(OUTPUT_FOLDER)/kit_%.o: $(KIT_FOLDER)/%.c | $(OUTPUT_FOLDER)
+	@mkdir -p $(dir $@)
+	@echo "Compiling $<..."
+	@$(CC) $(CFLAGS) $< -o $@
+
+kernel: $(ALL_OBJECTS)
+	@echo "Linking object files and generating elf32..."
+	@$(LIN) $(LFLAGS) $(ALL_OBJECTS) -o $(OUTPUT_FOLDER)/kernel
+	@echo "Kernel built successfully!"
+
+iso: kernel
+	@echo "Creating ISO image..."
+	@mkdir -p $(OUTPUT_FOLDER)/iso/boot/grub
+	@cp $(OUTPUT_FOLDER)/kernel $(OUTPUT_FOLDER)/iso/boot/
+	@cp other/grub1 $(OUTPUT_FOLDER)/iso/boot/grub/
+	@cp $(SOURCE_FOLDER)/menu.lst $(OUTPUT_FOLDER)/iso/boot/grub/
+	@$(ISO) -R \
+		-b boot/grub/grub1 \
+		-no-emul-boot \
+		-boot-load-size 4 \
+		-A os \
+		-input-charset utf8 \
+		-quiet \
+		-boot-info-table \
+		-o $(OUTPUT_FOLDER)/$(ISO_NAME).iso \
+		$(OUTPUT_FOLDER)/iso
+	@rm -r $(OUTPUT_FOLDER)/iso/
+	@echo "ISO image created: $(OUTPUT_FOLDER)/$(ISO_NAME).iso"
