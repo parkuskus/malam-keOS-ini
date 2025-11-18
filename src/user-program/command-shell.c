@@ -542,13 +542,23 @@ static void find_recursive(const char *dir_path, const char *target, int target_
         if (target == NULL || target_len == 0) {
             // List all mode
             should_print = true;
-        } else if (entries[i].name_len == target_len) {
-            // Search mode
-            bool match = true;
-            for (int j = 0; j < target_len; j++) {
-                if (entries[i].name[j] != target[j]) {
-                    match = false;
-                    break;
+        } else {
+            // Search mode - check if target is substring of name
+            bool match = false;
+            if (target_len <= entries[i].name_len) {
+                // Try to find target as substring
+                for (int start = 0; start <= entries[i].name_len - target_len; start++) {
+                    bool found = true;
+                    for (int j = 0; j < target_len; j++) {
+                        if (entries[i].name[start + j] != target[j]) {
+                            found = false;
+                            break;
+                        }
+                    }
+                    if (found) {
+                        match = true;
+                        break;
+                    }
                 }
             }
             should_print = match;
@@ -575,15 +585,17 @@ int builtin_find(char **argv, int argc) {
     const char *target = NULL;
     int target_len = 0;
     
-    if (argc >= 2) {
+    if (argc == 2) {
+        // find <name> - search from root
+        target = argv[1];
+        target_len = strlen_local(target);
+    } else if (argc >= 3) {
+        // find <path> <name>
         search_path = argv[1];
-        if (argc >= 3) {
-            // find <path> <name>
-            target = argv[2];
-            target_len = strlen_local(target);
-        }
-        // If argc == 2, just "find <path>" - list all
+        target = argv[2];
+        target_len = strlen_local(target);
     }
+    // If argc == 1, just "find" - list all from root
     
     find_recursive(search_path, target, target_len);
     return 0;

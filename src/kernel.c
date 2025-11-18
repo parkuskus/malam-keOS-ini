@@ -11,6 +11,7 @@
 #include "header/keyboard.h"
 #include "header/filesystem/ext2.h"
 #include "header/memory/paging.h"
+#include "header/process/process.h"
 
 extern void load_gdt(struct GDTR *);
 

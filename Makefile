@@ -36,7 +36,8 @@ OBJS := \
 	$(BIN)/driver/disk.o \
 	$(BIN)/filesystem/ext2.o \
 	$(BIN)/memory/paging.o \
-	$(BIN)/stdlib/string.o
+	$(BIN)/stdlib/string.o \
+	$(BIN)/process/process.o
 
 # ==== PHONY
 .PHONY: build just-build run iso clean dirs disk inserter user-shell insert-shell
@@ -96,6 +97,7 @@ dirs:
 	         $(BIN)/user-mode \
 	         $(BIN)/user-program \
 			 $(BIN)/stdlib \
+			 $(BIN)/process \
 	         $(ISO)/boot \
 	         $(GRUB)
 
