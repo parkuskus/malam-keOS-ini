@@ -3,11 +3,21 @@
 #include "command-shell.h"
 #include <stdbool.h>
 #include <stdint.h>
+#include <stddef.h>
 
 #define BLOCK_COUNT 16
 
 // Shared buffer to reduce stack usage
 static uint8_t shared_buffer[2048];
+
+// Pipeline output buffer
+static char pipeline_output_buffer[8192];
+static uint32_t pipeline_output_len = 0;
+static bool pipeline_capture_mode = false;
+
+// Pipeline input buffer  
+static const char *pipeline_input_buffer = NULL;
+static uint32_t pipeline_input_pos = 0;
 
 void syscall(uint32_t eax, uint32_t ebx, uint32_t ecx, uint32_t edx) {
     __asm__ volatile("mov %0, %%ebx" : : "r"(ebx));
@@ -44,11 +54,25 @@ int8_t syscall_delete(struct EXT2DriverRequest *req) {
 }
 
 void syscall_putchar(char c, uint32_t color) {
-    syscall(5, (uint32_t)(unsigned char)c, color, 0);
+    if (pipeline_capture_mode) {
+        // Capture to buffer instead of screen
+        if (pipeline_output_len < sizeof(pipeline_output_buffer) - 1) {
+            pipeline_output_buffer[pipeline_output_len++] = c;
+        }
+    } else {
+        syscall(5, (uint32_t)(unsigned char)c, color, 0);
+    }
 }
 
 void syscall_puts(const char *s, uint32_t len, uint32_t color) {
-    syscall(6, (uint32_t)s, len, color);
+    if (pipeline_capture_mode) {
+        // Capture to buffer instead of screen
+        for (uint32_t i = 0; i < len && pipeline_output_len < sizeof(pipeline_output_buffer) - 1; i++) {
+            pipeline_output_buffer[pipeline_output_len++] = s[i];
+        }
+    } else {
+        syscall(6, (uint32_t)s, len, color);
+    }
 }
 
 void syscall_clear_screen(void) {
@@ -502,8 +526,24 @@ static void find_recursive(const char *dir_path, const char *target, int target_
              (entries[i].name_len == 2 && entries[i].name[1] == '.')))
             continue;
 
-        // Check if name matches target
-        if (entries[i].name_len == target_len) {
+        // Build full path
+        char fullpath[MAX_PATH_LEN];
+        int pos = 0;
+        for (int j = 0; j < len && pos < MAX_PATH_LEN - 1; j++)
+            fullpath[pos++] = dir_path[j];
+        if (fullpath[pos - 1] != '/' && pos < MAX_PATH_LEN - 1)
+            fullpath[pos++] = '/';
+        for (int j = 0; j < entries[i].name_len && pos < MAX_PATH_LEN - 1; j++)
+            fullpath[pos++] = entries[i].name[j];
+        fullpath[pos] = '\0';
+
+        // Check if name matches target (or print all if target is NULL/empty)
+        bool should_print = false;
+        if (target == NULL || target_len == 0) {
+            // List all mode
+            should_print = true;
+        } else if (entries[i].name_len == target_len) {
+            // Search mode
             bool match = true;
             for (int j = 0; j < target_len; j++) {
                 if (entries[i].name[j] != target[j]) {
@@ -511,44 +551,41 @@ static void find_recursive(const char *dir_path, const char *target, int target_
                     break;
                 }
             }
-            
-            if (match) {
-                // Print full path
-                print(dir_path);
-                if (dir_path[len - 1] != '/') print("/");
-                for (int j = 0; j < entries[i].name_len; j++)
-                    syscall_putchar(entries[i].name[j], 0x0F);
-                println("");
-            }
+            should_print = match;
+        }
+        
+        if (should_print) {
+            // Print full path
+            print(dir_path);
+            if (dir_path[len - 1] != '/') print("/");
+            for (int j = 0; j < entries[i].name_len; j++)
+                syscall_putchar(entries[i].name[j], 0x0F);
+            println("");
         }
 
         // Recurse into directories
         if (entries[i].file_type == 2) {
-            char subdir[MAX_PATH_LEN];
-            int pos = 0;
-            for (int j = 0; j < len && pos < MAX_PATH_LEN - 1; j++)
-                subdir[pos++] = dir_path[j];
-            if (subdir[pos - 1] != '/' && pos < MAX_PATH_LEN - 1)
-                subdir[pos++] = '/';
-            for (int j = 0; j < entries[i].name_len && pos < MAX_PATH_LEN - 1; j++)
-                subdir[pos++] = entries[i].name[j];
-            subdir[pos] = '\0';
-            
-            find_recursive(subdir, target, target_len);
+            find_recursive(fullpath, target, target_len);
         }
     }
 }
 
 int builtin_find(char **argv, int argc) {
-    if (argc < 2) {
-        println("Usage: find <name>");
-        return -1;
-    }
-
-    char *target = argv[1];
-    int target_len = strlen_local(target);
+    const char *search_path = "/";
+    const char *target = NULL;
+    int target_len = 0;
     
-    find_recursive("/", target, target_len);
+    if (argc >= 2) {
+        search_path = argv[1];
+        if (argc >= 3) {
+            // find <path> <name>
+            target = argv[2];
+            target_len = strlen_local(target);
+        }
+        // If argc == 2, just "find <path>" - list all
+    }
+    
+    find_recursive(search_path, target, target_len);
     return 0;
 }
 
@@ -558,67 +595,96 @@ int builtin_clear(char **argv, int argc) {
 }
 
 int builtin_grep(char **argv, int argc) {
-    if (argc < 3) {
-        println("Usage: grep <pattern> <file>");
+    if (argc < 2) {
+        println("Usage: grep <pattern> [file]");
         return -1;
     }
 
     char *pattern = argv[1];
     int pattern_len = strlen_local(pattern);
     
-    char path[MAX_PATH_LEN];
-    make_path(argv[2], path);
+    const char *input_data;
+    uint32_t input_size;
+    
+    // Check if we have pipeline input or file argument
+    if (pipeline_input_buffer != NULL) {
+        // Read from pipeline
+        input_data = pipeline_input_buffer;
+        input_size = strlen_local(pipeline_input_buffer);
+    } else if (argc >= 3) {
+        // Read from file
+        char path[MAX_PATH_LEN];
+        make_path(argv[2], path);
 
-    // Read file
-    static char name_buf[256];
-    int len = strlen_local(path);
-    for (int i = 0; i < len && i < 255; i++)
-        name_buf[i] = path[i];
+        static char name_buf[256];
+        int len = strlen_local(path);
+        for (int i = 0; i < len && i < 255; i++)
+            name_buf[i] = path[i];
 
-    struct EXT2DriverRequest req = {
-        .name = name_buf,
-        .name_len = len,
-        .buf = shared_buffer,
-        .buffer_size = sizeof(shared_buffer),
-    };
+        struct EXT2DriverRequest req = {
+            .name = name_buf,
+            .name_len = len,
+            .buf = shared_buffer,
+            .buffer_size = sizeof(shared_buffer),
+        };
 
-    int8_t res = syscall_read(&req);
-    if (res != 0) {
-        println("grep: cannot read file");
+        int8_t res = syscall_read(&req);
+        if (res != 0) {
+            println("grep: cannot read file");
+            return -1;
+        }
+        
+        input_data = (const char *)shared_buffer;
+        input_size = req.buffer_size;
+    } else {
+        println("grep: no input (use: grep pattern file OR cmd | grep pattern)");
         return -1;
     }
 
-    // Search line by line
-    uint32_t line_start = 0;
-    for (uint32_t i = 0; i < req.buffer_size; i++) {
-        if (shared_buffer[i] == '\n' || i == req.buffer_size - 1) {
-            // Check if pattern is in this line
-            uint32_t line_len = i - line_start;
-            bool found = false;
-            
-            for (uint32_t j = line_start; j <= i - pattern_len + 1; j++) {
-                bool match = true;
-                for (int k = 0; k < pattern_len; k++) {
-                    if (shared_buffer[j + k] != pattern[k]) {
-                        match = false;
+    // Split by space or newline and search each token
+    uint32_t token_start = 0;
+    bool in_token = false;
+    
+    for (uint32_t i = 0; i <= input_size; i++) {
+        char c = (i < input_size) ? input_data[i] : '\0';
+        
+        if (c == ' ' || c == '\n' || c == '\t' || c == '\0') {
+            // End of token
+            if (in_token) {
+                uint32_t token_len = i - token_start;
+                
+                // Check if pattern is in this token
+                bool found = false;
+                for (uint32_t j = token_start; j <= i - pattern_len && j < input_size; j++) {
+                    bool match = true;
+                    for (int k = 0; k < pattern_len; k++) {
+                        if (input_data[j + k] != pattern[k]) {
+                            match = false;
+                            break;
+                        }
+                    }
+                    if (match) {
+                        found = true;
                         break;
                     }
                 }
-                if (match) {
-                    found = true;
-                    break;
-                }
-            }
-
-            // Print line if pattern found
-            if (found) {
-                for (uint32_t j = line_start; j <= i; j++)
-                    syscall_putchar(shared_buffer[j], 0x0F);
-                if (shared_buffer[i] != '\n')
+                
+                // Print token if pattern found
+                if (found) {
+                    for (uint32_t j = token_start; j < i; j++) {
+                        syscall_putchar(input_data[j], 0x0F);
+                    }
                     println("");
+                }
+                
+                in_token = false;
             }
-            
-            line_start = i + 1;
+        } else {
+            // Start of new token
+            if (!in_token) {
+                token_start = i;
+                in_token = true;
+            }
         }
     }
 
@@ -652,17 +718,74 @@ int run_command(char **argv, int argc) {
 }
 
 void run_pipeline(char *line) {
-    char *argv[8];
-    int argc = 0;
-    char *tok = line;
-
-    while (*tok && argc < 8) {
-        while (*tok == ' ') tok++;
-        if (!*tok) break;
-        argv[argc++] = tok;
-        while (*tok && *tok != ' ') tok++;
-        if (*tok) *tok++ = '\0';
+    // Split by '|' first
+    char *commands[8];
+    int cmd_count = 0;
+    char *start = line;
+    
+    // Parse pipe-separated commands
+    while (*line && cmd_count < 8) {
+        if (*line == '|') {
+            *line = '\0';
+            commands[cmd_count++] = start;
+            line++;
+            while (*line == ' ') line++; // Skip leading spaces
+            start = line;
+        } else {
+            line++;
+        }
     }
-
-    run_command(argv, argc);
+    if (*start && cmd_count < 8) {
+        commands[cmd_count++] = start;
+    }
+    
+    // For 2-stage pipeline, need double buffer
+    static char stage1_buffer[8192];
+    
+    // Execute pipeline
+    for (int i = 0; i < cmd_count; i++) {
+        // Parse argv for this command
+        char *argv[8];
+        int argc = 0;
+        char *tok = commands[i];
+        
+        while (*tok && argc < 8) {
+            while (*tok == ' ') tok++;
+            if (!*tok) break;
+            argv[argc++] = tok;
+            while (*tok && *tok != ' ') tok++;
+            if (*tok) *tok++ = '\0';
+        }
+        
+        if (argc == 0) continue;
+        
+        // Setup for this stage
+        if (i < cmd_count - 1) {
+            // Not last command: capture output
+            pipeline_capture_mode = true;
+            pipeline_output_len = 0;
+            pipeline_input_buffer = NULL;
+        } else {
+            // Last command: use input from previous, output to screen
+            pipeline_capture_mode = false;
+            if (i > 0) {
+                // Copy from pipeline buffer to stage1 buffer
+                for (uint32_t j = 0; j < pipeline_output_len && j < sizeof(stage1_buffer) - 1; j++) {
+                    stage1_buffer[j] = pipeline_output_buffer[j];
+                }
+                stage1_buffer[pipeline_output_len] = '\0';
+                pipeline_input_buffer = stage1_buffer;
+            } else {
+                pipeline_input_buffer = NULL;
+            }
+        }
+        
+        // Run command
+        run_command(argv, argc);
+    }
+    
+    // Reset pipeline state
+    pipeline_capture_mode = false;
+    pipeline_input_buffer = NULL;
+    pipeline_input_pos = 0;
 }
