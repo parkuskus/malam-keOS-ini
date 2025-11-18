@@ -117,6 +117,9 @@ int32_t process_create_user_process(struct EXT2DriverRequest request) {
         }
         new_pcb->memory.virtual_addr_used[i] = virtual_addr;
     }
+    
+    // Set page frame count
+    new_pcb->memory.page_frame_used_count = page_frame_count_needed;
 
     // Initialize process context BEFORE reading filesystem
     // This ensures context is valid even if FS read fails (for testing)
@@ -138,7 +141,7 @@ int32_t process_create_user_process(struct EXT2DriverRequest request) {
     paging_use_page_directory(&_paging_kernel_page_directory);
 
     if (read_status != 0) {
-        // Failed to read, cleanup
+        // Failed to read, cleanup allocated resources
         for (uint32_t i = 0; i < page_frame_count_needed; i++) {
             paging_free_user_page_frame(page_dir, new_pcb->memory.virtual_addr_used[i]);
         }
@@ -148,7 +151,6 @@ int32_t process_create_user_process(struct EXT2DriverRequest request) {
     }
 
     // Set process state to READY
-    new_pcb->state = PROCESS_STATE_READY;
     new_pcb->state = PROCESS_STATE_READY;
 
     // Add to active process list
@@ -178,8 +180,8 @@ bool process_destroy(uint32_t pid) {
         return false; // Process not found
     }
 
-    // Free all allocated page frames
-    for (uint32_t i = 0; i < PROCESS_PAGE_FRAME_COUNT_MAX; i++) {
+    // Free all allocated page frames using page_frame_used_count
+    for (uint32_t i = 0; i < pcb->memory.page_frame_used_count; i++) {
         if (pcb->memory.virtual_addr_used[i] != NULL) {
             paging_free_user_page_frame(pcb->memory.page_directory_virtual_addr, 
                                        pcb->memory.virtual_addr_used[i]);

@@ -68,24 +68,32 @@ struct Context {
 };
 
 /**
- * Process Metadata
+ * Process Metadata - Contains various information about the process
  */
 struct ProcessMetadata {
-    uint32_t pid;
-    char process_name[PROCESS_NAME_LENGTH_MAX];
+    uint32_t pid;                                // Process ID
+    char process_name[PROCESS_NAME_LENGTH_MAX];  // Process name
 };
 
 /**
  * Process Memory Info - Virtual memory used by the process
+ * Used to track memory allocation for easy deallocation
  */
 struct ProcessMemory {
-    struct PageDirectory *page_directory_virtual_addr;
-    void *virtual_addr_used[PROCESS_PAGE_FRAME_COUNT_MAX];
+    struct PageDirectory *page_directory_virtual_addr;     // Page directory for this process
+    void *virtual_addr_used[PROCESS_PAGE_FRAME_COUNT_MAX]; // List of virtual addresses allocated
+    uint32_t page_frame_used_count;                        // Number of page frames used
 };
 
 /**
  * Process Control Block (PCB)
- * Main struct that represents a process
+ * Structure data containing information about a process
+ * One PCB represents one process
+ * 
+ * @param state    Process state for scheduler
+ * @param context  Process context used for context saving & switching
+ * @param metadata Process metadata, contain various information about process
+ * @param memory   Memory used for the process
  */
 struct ProcessControlBlock {
     ProcessState state;
