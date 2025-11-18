@@ -4,6 +4,7 @@ global set_tss_register              ; set tss register to GDT entry
 global kernel_execute_user_program   ; execute initial user program from kernel
 extern kernel_setup                  ; kernel C entrypoint
 extern _paging_kernel_page_directory ; kernel page directory
+extern _process_list                 ; process control block array
 
 KERNEL_VIRTUAL_BASE equ 0xC0000000    ; kernel virtual memory
 KERNEL_STACK_SIZE   equ 2097152       ; size of stack in bytes
@@ -83,44 +84,53 @@ flush_cs:
 
 ; ------------------------------------------------------------------------
 ; kernel_execute_user_program
-;   Entry: first argument (virtual_addr) is at [esp+4] (cdecl)
+;   Entry: first argument (virtual_addr) is at [esp+4] (cdecl) - UNUSED NOW
 ;   Behavior:
-;     - prepare DS/ES/FS/GS to user data selector (0x23)
-;     - prepare stack for iret: push SS, ESP, EFLAGS, CS, EIP
+;     - Load context from _process_list[0].context (Process 0)
+;     - Set DS/ES/FS/GS from context segment registers
+;     - Prepare stack for iret: push SS, ESP, EFLAGS, CS, EIP
 ;     - iret to transfer to ring 3
-;   NOTE: caller must have already mapped user code & stack pages (paging),
-;         and GDT/TSS must be installed/ltr beforehand.
+;   NOTE: Context must be initialized by process_create_user_process()
 ; ------------------------------------------------------------------------
 kernel_execute_user_program:
     cli                         ; disable interrupts during transition
 
-    ; set DS/ES/FS/GS to user-data selector (0x20 | 3 = 0x23)
-    mov  eax, 0x20 | 0x3
+    ; Load context base address: &_process_list[0].context
+    ; PCB offset: state(4) + context(0)
+    ; Context starts at _process_list + 4
+    mov  ebx, _process_list
+    add  ebx, 4                 ; ebx = &_process_list[0].context
+
+    ; Load segment registers from context
+    ; context.ds at offset 46 (skip cpu_register[32] + eip[4] + eflags[4] + page_dir[4] + cs[2])
+    movzx eax, word [ebx + 46]  ; context.ds
     mov  ds, ax
+    movzx eax, word [ebx + 48]  ; context.es
     mov  es, ax
+    movzx eax, word [ebx + 50]  ; context.fs
     mov  fs, ax
+    movzx eax, word [ebx + 52]  ; context.gs
     mov  gs, ax
 
-    ; get virtual_addr argument (first arg at [esp+4])
-    mov  ecx, [esp+4]            ; ecx = virtual_addr (entry point)
-
-    ; push SS (user data selector)
-    push eax                     ; push 0x23 as SS
-
-    ; compute user ESP = virtual_addr + 4MiB - 4  (top of user region)
-    mov  eax, ecx
-    add  eax, 0x400000 - 4       ; 0x3FFFFC
-    push eax                     ; push user ESP
-
-    ; push EFLAGS with IF=1 and reserved bit 1 set
-    push dword 0x202
-
-    ; push CS (user code selector 0x18 | 3 = 0x1B)
-    mov  eax, 0x18 | 0x3
+    ; Build iret stack frame
+    ; Push SS (context.ss at offset 54)
+    movzx eax, word [ebx + 54]
     push eax
 
-    ; push EIP (entry point)
-    mov  eax, ecx
+    ; Push ESP (cpu_register[4] at offset 16)
+    mov  eax, [ebx + 16]
+    push eax
+
+    ; Push EFLAGS (context.eflags at offset 36)
+    mov  eax, [ebx + 36]
+    push eax
+
+    ; Push CS (context.cs at offset 44)
+    movzx eax, word [ebx + 44]
+    push eax
+
+    ; Push EIP (context.eip at offset 32)
+    mov  eax, [ebx + 32]
     push eax
 
     iret
