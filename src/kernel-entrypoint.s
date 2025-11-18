@@ -2,6 +2,7 @@ global loader                        ; the entry symbol for ELF
 global load_gdt                      ; load GDT table
 global set_tss_register              ; set tss register to GDT entry
 global kernel_execute_user_program   ; execute initial user program from kernel
+global process_context_switch        ; context switch to process
 extern kernel_setup                  ; kernel C entrypoint
 extern _paging_kernel_page_directory ; kernel page directory
 extern _process_list                 ; process control block array
@@ -142,3 +143,74 @@ set_tss_register:
     mov ax, 0x28 | 0 ; GDT TSS Selector, ring 0
     ltr ax
     ret
+
+; ------------------------------------------------------------------------
+; process_context_switch
+;   Perform context switch to a process by loading all registers from Context struct
+;   Entry: Context struct is passed by value on stack (cdecl)
+;   This function does NOT return - it jumps to the process
+;
+;   Context struct layout (56 bytes total):
+;     +0:  cpu_register[8] = 32 bytes (EAX, ECX, EDX, EBX, ESP, EBP, ESI, EDI)
+;     +32: eip = 4 bytes
+;     +36: eflags = 4 bytes
+;     +40: page_directory_virtual_addr = 4 bytes (not used here, already switched)
+;     +44: cs = 2 bytes
+;     +46: ds = 2 bytes
+;     +48: es = 2 bytes
+;     +50: fs = 2 bytes
+;     +52: gs = 2 bytes
+;     +54: ss = 2 bytes
+; ------------------------------------------------------------------------
+process_context_switch:
+    cli                         ; disable interrupts
+
+    ; Get pointer to Context struct from stack
+    ; Context is passed by value, so it starts at [esp+4]
+    mov ebp, esp
+    add ebp, 4                  ; ebp now points to Context struct
+
+    ; Load segment registers from context
+    movzx eax, word [ebp + 46]  ; context.ds
+    mov  ds, ax
+    movzx eax, word [ebp + 48]  ; context.es
+    mov  es, ax
+    movzx eax, word [ebp + 50]  ; context.fs
+    mov  fs, ax
+    movzx eax, word [ebp + 52]  ; context.gs
+    mov  gs, ax
+
+    ; Build iret stack frame
+    ; Push SS
+    movzx eax, word [ebp + 54]
+    push eax
+
+    ; Push ESP
+    mov  eax, [ebp + 16]        ; cpu_register[4] = ESP
+    push eax
+
+    ; Push EFLAGS
+    mov  eax, [ebp + 36]
+    push eax
+
+    ; Push CS
+    movzx eax, word [ebp + 44]
+    push eax
+
+    ; Push EIP
+    mov  eax, [ebp + 32]
+    push eax
+
+    ; Restore general purpose registers
+    ; Note: We restore most registers, but ESP will be set by iret
+    mov eax, [ebp + 0]          ; cpu_register[0] = EAX
+    mov ecx, [ebp + 4]          ; cpu_register[1] = ECX
+    mov edx, [ebp + 8]          ; cpu_register[2] = EDX
+    mov ebx, [ebp + 12]         ; cpu_register[3] = EBX
+    ; Skip ESP (cpu_register[4]), will be loaded by iret
+    mov esi, [ebp + 24]         ; cpu_register[6] = ESI
+    mov edi, [ebp + 28]         ; cpu_register[7] = EDI
+    mov ebp, [ebp + 20]         ; cpu_register[5] = EBP (load last since we use it)
+
+    ; Jump to user mode via iret
+    iret
