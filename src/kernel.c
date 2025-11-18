@@ -25,7 +25,7 @@ extern void load_gdt(struct GDTR *);
 void kernel_setup(void)
 {
     // Display boot video animation!
-    play_ascii_video(0, 0, 0x6);
+    // play_ascii_video(0, 0, 0x6);
     
     // 0) GDT
     gdt_init();

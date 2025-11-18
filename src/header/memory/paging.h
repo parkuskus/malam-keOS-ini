@@ -13,6 +13,8 @@
 #define PAGE_FRAME_SIZE (1 << (2 + 10 + 10))
 // Maximum usable page frame. Default count: 128 / 4 = 32 page frame
 #define PAGE_FRAME_MAX_COUNT ((SYSTEM_MEMORY_MB << 20) / PAGE_FRAME_SIZE)
+// Maximum page directory count
+#define PAGING_DIRECTORY_TABLE_MAX_COUNT 32
 
 // Operating system page directory, using page size PAGE_FRAME_SIZE (4 MiB)
 extern struct PageDirectory _paging_kernel_page_directory;
@@ -132,5 +134,36 @@ bool paging_allocate_user_page_frame(struct PageDirectory *page_dir, void *virtu
  * @return              Will return true if success, false otherwise
  */
 bool paging_free_user_page_frame(struct PageDirectory *page_dir, void *virtual_addr);
+
+/* --- Process-related Memory Management --- */
+
+/**
+ * Create new page directory for new process
+ * 
+ * @return Pointer to page directory, NULL if all page directory is used
+ */
+struct PageDirectory* paging_create_new_page_directory(void);
+
+/**
+ * Deallocate page directory
+ *
+ * @param page_dir Pointer to page directory
+ * @return         True if success, false if invalid
+ */
+bool paging_free_page_directory(struct PageDirectory *page_dir);
+
+/**
+ * Get currently active page directory from CR3
+ *
+ * @return Pointer to active page directory
+ */
+struct PageDirectory* paging_get_current_page_directory_addr(void);
+
+/**
+ * Switch active page directory with CR3 register
+ *
+ * @param page_dir_virtual_addr Virtual address of page directory to switch into
+ */
+void paging_use_page_directory(struct PageDirectory *page_dir_virtual_addr);
 
 #endif

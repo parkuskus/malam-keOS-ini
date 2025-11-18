@@ -2,6 +2,9 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include "header/memory/paging.h"
+#include "header/stdlib/string.h"
+
+#define KERNEL_VIRTUAL_ADDRESS_BASE 0xC0000000
 
 __attribute__((aligned(0x1000))) struct PageDirectory _paging_kernel_page_directory = {
     .table = {
@@ -158,4 +161,73 @@ bool paging_free_user_page_frame(struct PageDirectory *page_dir, void *virtual_a
     }
 
     return true;
+}
+
+/* --- Process-related Memory Management --- */
+
+__attribute__((aligned(0x1000))) static struct PageDirectory page_directory_list[PAGING_DIRECTORY_TABLE_MAX_COUNT] = {0};
+
+static struct {
+    bool page_directory_used[PAGING_DIRECTORY_TABLE_MAX_COUNT];
+} page_directory_manager = {
+    .page_directory_used = {false},
+};
+
+struct PageDirectory* paging_create_new_page_directory(void) {
+    // Iterate page_directory_list[] & get unused page directory
+    for (uint32_t i = 0; i < PAGING_DIRECTORY_TABLE_MAX_COUNT; i++) {
+        if (!page_directory_manager.page_directory_used[i]) {
+            // Mark selected page directory as used
+            page_directory_manager.page_directory_used[i] = true;
+            
+            // Clear the page directory
+            memset(&page_directory_list[i], 0, sizeof(struct PageDirectory));
+            
+            // Create new page directory entry for kernel higher half
+            struct PageDirectoryEntryFlag kernel_flag = {0};
+            kernel_flag.present_bit = 1;
+            kernel_flag.write_bit = 1;
+            kernel_flag.use_pagesize_4_mb = 1;
+            
+            page_directory_list[i].table[0x300].flag = kernel_flag;
+            page_directory_list[i].table[0x300].lower_address = 0;
+            
+            // Return the page directory address
+            return &page_directory_list[i];
+        }
+    }
+    
+    return NULL;
+}
+
+bool paging_free_page_directory(struct PageDirectory *page_dir) {
+    // Iterate page_directory_list[] & check &page_directory_list[] == page_dir
+    for (uint32_t i = 0; i < PAGING_DIRECTORY_TABLE_MAX_COUNT; i++) {
+        if (&page_directory_list[i] == page_dir) {
+            // Mark the page directory as unused
+            page_directory_manager.page_directory_used[i] = false;
+            
+            // Clear all page directory entries
+            memset(&page_directory_list[i], 0, sizeof(struct PageDirectory));
+            
+            return true;
+        }
+    }
+    
+    return false;
+}
+
+struct PageDirectory* paging_get_current_page_directory_addr(void) {
+    uint32_t current_page_directory_phys_addr;
+    __asm__ volatile("mov %%cr3, %0" : "=r"(current_page_directory_phys_addr): /* <Empty> */);
+    uint32_t virtual_addr_page_dir = current_page_directory_phys_addr + KERNEL_VIRTUAL_ADDRESS_BASE;
+    return (struct PageDirectory*) virtual_addr_page_dir;
+}
+
+void paging_use_page_directory(struct PageDirectory *page_dir_virtual_addr) {
+    uint32_t physical_addr_page_dir = (uint32_t) page_dir_virtual_addr;
+    // Additional layer of check & mistake safety net
+    if ((uint32_t) page_dir_virtual_addr > KERNEL_VIRTUAL_ADDRESS_BASE)
+        physical_addr_page_dir -= KERNEL_VIRTUAL_ADDRESS_BASE;
+    __asm__  volatile("mov %0, %%cr3" : /* <Empty> */ : "r"(physical_addr_page_dir): "memory");
 }
