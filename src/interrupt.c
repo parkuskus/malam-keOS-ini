@@ -448,5 +448,11 @@ void syscall(struct InterruptFrame frame) {
         case 7: 
             keyboard_state_activate();
             break;
+        case 8: /* clear screen */
+            framebuffer_clear();
+            fb_cursor_row = 0;
+            fb_cursor_col = 0;
+            framebuffer_set_cursor(0, 0);
+            break;
     }
 }

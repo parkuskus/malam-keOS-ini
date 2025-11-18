@@ -51,6 +51,10 @@ void syscall_puts(const char *s, uint32_t len, uint32_t color) {
     syscall(6, (uint32_t)s, len, color);
 }
 
+void syscall_clear_screen(void) {
+    syscall(8, 0, 0, 0);
+}
+
 char syscall_getchar(void) {
     static char kb_buffer[256];
     static int kb_index = 0;
@@ -548,6 +552,11 @@ int builtin_find(char **argv, int argc) {
     return 0;
 }
 
+int builtin_clear(char **argv, int argc) {
+    syscall_clear_screen();
+    return 0;
+}
+
 int builtin_grep(char **argv, int argc) {
     if (argc < 3) {
         println("Usage: grep <pattern> <file>");
@@ -631,6 +640,7 @@ int run_command(char **argv, int argc) {
     if (strcmp_local(argv[0], "mv") == 0) return builtin_mv(argv, argc);
     if (strcmp_local(argv[0], "find") == 0) return builtin_find(argv, argc);
     if (strcmp_local(argv[0], "grep") == 0) return builtin_grep(argv, argc);
+    if (strcmp_local(argv[0], "clear") == 0) return builtin_clear(argv, argc);
     
     if (strcmp_local(argv[0], "exit") == 0) {
         println("bye!");

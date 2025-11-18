@@ -15,6 +15,7 @@ void syscall_get_keyboard_buffer(char *buf);
 char syscall_getchar(void);
 void syscall_putchar(char c, uint32_t color);
 void syscall_puts(const char *s, uint32_t len, uint32_t color);
+void syscall_clear_screen(void);
 
 /* ======== User I/O utilities ======== */
 void user_puts(const char *s);
@@ -45,6 +46,7 @@ int builtin_cp(char **argv, int argc);
 int builtin_rm(char **argv, int argc);
 int builtin_mv(char **argv, int argc);
 int builtin_find(char **argv, int argc);
+int builtin_clear(char **argv, int argc);
 
 
 #endif
