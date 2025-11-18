@@ -163,54 +163,73 @@ set_tss_register:
 ;     +54: ss = 2 bytes
 ; ------------------------------------------------------------------------
 process_context_switch:
-    cli                         ; disable interrupts
+    ; Step 0: Disable interrupts during context switch
+    cli
 
-    ; Get pointer to Context struct from stack
-    ; Context is passed by value, so it starts at [esp+4]
-    mov ebp, esp
-    add ebp, 4                  ; ebp now points to Context struct
+    ; DEBUG: Uncomment to add breakpoint before context switch
+    ; xchg bx, bx                 ; Bochs magic breakpoint
 
-    ; Load segment registers from context
-    movzx eax, word [ebp + 46]  ; context.ds
-    mov  ds, ax
-    movzx eax, word [ebp + 48]  ; context.es
-    mov  es, ax
-    movzx eax, word [ebp + 50]  ; context.fs
-    mov  fs, ax
-    movzx eax, word [ebp + 52]  ; context.gs
-    mov  gs, ax
+    ; Step 1: Save base address of Context struct (passed by value on stack)
+    ; cdecl convention: first argument at [esp+4] after return address
+    mov  ebp, esp               ; Save current stack pointer
+    add  ebp, 4                 ; ebp now points to start of Context struct (56 bytes)
 
-    ; Build iret stack frame
-    ; Push SS
+    ; Step 2: Setup iret stack frame (must be done before loading registers)
+    ; iret expects: [SS] [ESP] [EFLAGS] [CS] [EIP] (from top of stack)
+    
+    ; Push SS (context.ss at offset 54)
     movzx eax, word [ebp + 54]
     push eax
 
-    ; Push ESP
-    mov  eax, [ebp + 16]        ; cpu_register[4] = ESP
+    ; Push ESP (cpu_register[4] at offset 16)
+    mov  eax, [ebp + 16]
     push eax
 
-    ; Push EFLAGS
+    ; Push EFLAGS (context.eflags at offset 36)
     mov  eax, [ebp + 36]
     push eax
 
-    ; Push CS
+    ; Push CS (context.cs at offset 44)
     movzx eax, word [ebp + 44]
     push eax
 
-    ; Push EIP
+    ; Push EIP (context.eip at offset 32)
     mov  eax, [ebp + 32]
     push eax
 
-    ; Restore general purpose registers
-    ; Note: We restore most registers, but ESP will be set by iret
-    mov eax, [ebp + 0]          ; cpu_register[0] = EAX
-    mov ecx, [ebp + 4]          ; cpu_register[1] = ECX
-    mov edx, [ebp + 8]          ; cpu_register[2] = EDX
-    mov ebx, [ebp + 12]         ; cpu_register[3] = EBX
-    ; Skip ESP (cpu_register[4]), will be loaded by iret
-    mov esi, [ebp + 24]         ; cpu_register[6] = ESI
-    mov edi, [ebp + 28]         ; cpu_register[7] = EDI
-    mov ebp, [ebp + 20]         ; cpu_register[5] = EBP (load last since we use it)
+    ; Step 3: Load all registers from ctx
+    ; Load segment registers first (using eax as temporary)
+    movzx eax, word [ebp + 46]  ; context.ds at offset 46
+    mov  ds, ax
+    movzx eax, word [ebp + 48]  ; context.es at offset 48
+    mov  es, ax
+    movzx eax, word [ebp + 50]  ; context.fs at offset 50
+    mov  fs, ax
+    movzx eax, word [ebp + 52]  ; context.gs at offset 52
+    mov  gs, ax
 
-    ; Jump to user mode via iret
+    ; Load general purpose registers (careful with order to avoid conflicts)
+    ; Load non-conflicting registers first
+    mov  ecx, [ebp + 4]         ; cpu_register[1] = ECX at offset 4
+    mov  edx, [ebp + 8]         ; cpu_register[2] = EDX at offset 8
+    mov  ebx, [ebp + 12]        ; cpu_register[3] = EBX at offset 12
+    mov  esi, [ebp + 24]        ; cpu_register[6] = ESI at offset 24
+    mov  edi, [ebp + 28]        ; cpu_register[7] = EDI at offset 28
+    
+    ; Load EAX and EBP last (we're using them for indexing)
+    mov  eax, [ebp + 0]         ; cpu_register[0] = EAX at offset 0
+    mov  ebp, [ebp + 20]        ; cpu_register[5] = EBP at offset 20 (load last!)
+    
+    ; Note: ESP (cpu_register[4]) is NOT loaded here - iret will load it from stack
+
+    ; Step 4: Cleanup - none needed, all registers loaded
+
+    ; Step 5: Jump to process via iret
+    ; This will:
+    ; 1. Pop EIP from stack -> set instruction pointer
+    ; 2. Pop CS from stack -> set code segment
+    ; 3. Pop EFLAGS from stack -> restore flags (including interrupt enable)
+    ; 4. Pop ESP from stack -> set stack pointer
+    ; 5. Pop SS from stack -> set stack segment
+    ; 6. Switch privilege level if CS.RPL != current CPL
     iret
