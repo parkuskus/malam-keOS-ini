@@ -103,7 +103,15 @@ int32_t process_create_user_process(struct EXT2DriverRequest request) {
     }
     new_pcb->memory.page_directory_virtual_addr = page_dir;
 
-    // Allocate memory for the process
+    // Allocate virtual address space for the process
+    // Virtual memory layout (from low to high address):
+    // 0x00000000 - Code section (program instructions)
+    // 0x???????? - Heap (grows upward)
+    // 0x???????? - Unmapped memory
+    // 0x???????? - Stack (grows downward from top of last page frame)
+    // 
+    // Stack is positioned at the end of the last allocated page frame
+    // and grows downward toward lower addresses
     for (uint32_t i = 0; i < page_frame_count_needed; i++) {
         void *virtual_addr = (void *) (i * PAGE_FRAME_SIZE);
         if (!paging_allocate_user_page_frame(page_dir, virtual_addr)) {
@@ -115,6 +123,7 @@ int32_t process_create_user_process(struct EXT2DriverRequest request) {
             retcode = PROCESS_CREATE_FAIL_NOT_ENOUGH_MEMORY;
             goto exit_cleanup;
         }
+        // Track allocated virtual address in PCB for deallocation
         new_pcb->memory.virtual_addr_used[i] = virtual_addr;
     }
     
