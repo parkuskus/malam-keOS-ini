@@ -45,13 +45,16 @@
 #define PROCESS_CREATE_FAIL_NOT_ENOUGH_MEMORY    3
 #define PROCESS_CREATE_FAIL_FS_READ_FAILURE      4
 
-// Process State Enum
-enum ProcessState {
-    PROCESS_STATE_INACTIVE,
-    PROCESS_STATE_READY,
-    PROCESS_STATE_RUNNING,
-    PROCESS_STATE_BLOCKED,
-};
+/**
+ * Process State - used by scheduler to determine process status
+ * Each process will be in exactly one state at any given time
+ */
+typedef enum ProcessState {
+    PROCESS_STATE_INACTIVE,  // Process slot is not being used
+    PROCESS_STATE_READY,     // Process is ready to run, waiting for CPU
+    PROCESS_STATE_RUNNING,   // Process is currently executing
+    PROCESS_STATE_BLOCKED,   // Process is waiting for I/O or other event
+} ProcessState;
 
 /**
  * Process Context - stores CPU register state for context switching
@@ -85,7 +88,7 @@ struct ProcessMemory {
  * Main struct that represents a process
  */
 struct ProcessControlBlock {
-    enum ProcessState state;
+    ProcessState state;
     struct Context context;
     struct ProcessMetadata metadata;
     struct ProcessMemory memory;
