@@ -11,6 +11,7 @@
 #include "header/keyboard.h"
 #include "header/filesystem/ext2.h"
 #include "header/memory/paging.h"
+#include "header/process/process.h"
 
 extern void load_gdt(struct GDTR *);
 
@@ -25,7 +26,7 @@ extern void load_gdt(struct GDTR *);
 void kernel_setup(void)
 {
     // Display boot video animation!
-    play_ascii_video(0, 0, 0x6);
+    // play_ascii_video(0, 0, 0x6);
     
     // 0) GDT
     gdt_init();
@@ -37,6 +38,7 @@ void kernel_setup(void)
 
     // 2) Layar
     framebuffer_clear();
+    fb_scrollback_init();  // Initialize scrollback buffer
     fb_puts(&fb_cursor_row, &fb_cursor_col, "malam_keOS_ini - kernel online\n", 0x0F);
 
     // 3) Keyboard (unmask IRQ1)
@@ -58,6 +60,7 @@ void kernel_setup(void)
         else
             fb_puts(&fb_cursor_row, &fb_cursor_col, "[fs] ERROR init\n", 0x0C);
     }
+
 
     
     /* === [BARU] 7) Setup User Mode Execution === */
