@@ -25,27 +25,25 @@ extern void load_gdt(struct GDTR *);
 
 void kernel_setup(void)
 {
-    // Display boot video animation!
-    // play_ascii_video(0, 0, 0x6);
-    
-    // 0) GDT
-    gdt_init();
+    // 1) Load GDT
     load_gdt(&_gdt_gdtr);
-
-    // 1) PIC + IDT
+    
+    // 2) Setup PIC and IDT
     pic_remap();
     initialize_idt();
-
-    // 2) Layar
-    framebuffer_clear();
-    fb_scrollback_init();  // Initialize scrollback buffer
-    fb_puts(&fb_cursor_row, &fb_cursor_col, "malam_keOS_ini - kernel online\n", 0x0F);
-
-    // 3) Keyboard (unmask IRQ1)
+    
+    // 3) Activate keyboard interrupt
     keyboard_init();
+    
+    // 4) Initialize framebuffer
+    framebuffer_clear();
+    fb_scrollback_init();
+    framebuffer_set_cursor(0, 0);
+    
+    fb_puts(&fb_cursor_row, &fb_cursor_col, "malam_keOS_ini - kernel online\n", 0x0F);
     fb_puts(&fb_cursor_row, &fb_cursor_col, "[kbd] init OK\n", 0x0A);
-
-    // 4) Filesystem: mount atau format+mount
+    
+    // 5) Initialize filesystem
     const uint32_t FS_TOTAL_BLOCKS = 32768u; // 16MiB
     const uint32_t FS_TOTAL_INODES = 1024u;
     if (ext2_mount())
@@ -60,48 +58,49 @@ void kernel_setup(void)
         else
             fb_puts(&fb_cursor_row, &fb_cursor_col, "[fs] ERROR init\n", 0x0C);
     }
-
-
     
-    /* === [BARU] 7) Setup User Mode Execution === */
-    fb_puts(&fb_cursor_row, &fb_cursor_col, "[exec] preparing user mode...\n", 0x0E);
-
-    // Pasang TSS descriptor ke GDT dan set register
+    // 6) Setup TSS
     gdt_install_tss();
     set_tss_register();
-
-    // Alokasikan 4 MiB pertama untuk user program
-    if (paging_allocate_user_page_frame(&_paging_kernel_page_directory, (void *)0x0))
-        fb_puts(&fb_cursor_row, &fb_cursor_col, "[exec] user page mapped @0x000000\n", 0x0A);
-    else
-        fb_puts(&fb_cursor_row, &fb_cursor_col, "[exec] FAILED map user page\n", 0x0C);
-
-    // Baca program 'shell' dari filesystem ke alamat 0x400000
-    struct EXT2DriverRequest user_req = {
-        .buf = (uint8_t *)0x0, // lokasi load di mem virtual
+    
+    // 7) Shell request - create init process (Process 0)
+    fb_puts(&fb_cursor_row, &fb_cursor_col, "[process] creating init process (shell)...\n", 0x0E);
+    
+    struct EXT2DriverRequest request = {
+        .buf = (uint8_t*) 0,
         .name = "shell",
         .name_len = 5,
-        .parent_inode = 2,       // root directory
-        .buffer_size = 0x100000, // 1 MiB
-        .is_directory = false};
-
-    int32_t read_status = read(&user_req);
-    if (read_status == 0)
-        fb_puts(&fb_cursor_row, &fb_cursor_col, "[exec] shell loaded OK\n", 0x0A);
-    else
-        fb_puts(&fb_cursor_row, &fb_cursor_col, "[exec] shell read FAILED\n", 0x0C);
-
-    // Set kernel stack pada TSS sebelum berpindah ke user
+        .parent_inode = 2,
+        .buffer_size = 0x100000,  // 1 MB
+    };
+    
+    // Set TSS.esp0 for interprivilege interrupt
     set_tss_kernel_current_stack();
-
-    fb_puts(&fb_cursor_row, &fb_cursor_col, "[exec] jumping to user mode...\n", 0x0E);
-
-    // Lompat ke user mode (one-way jump)
-    kernel_execute_user_program((void *)0x000000);
-
-    fb_puts(&fb_cursor_row, &fb_cursor_col, "[exec] returned from user mode?!\n", 0x0C);
-
-    /* === [AKHIR TAMBAHAN] === */
+    
+    // Create & execute process 0
+    extern struct ProcessControlBlock _process_list[];
+    int32_t init_pid = process_create_user_process(request);
+    
+    if (init_pid >= 0) {
+        fb_puts(&fb_cursor_row, &fb_cursor_col, "[process] init process created (PID=", 0x0A);
+        fb_put_hex(&fb_cursor_row, &fb_cursor_col, init_pid, 0x0A);
+        fb_puts(&fb_cursor_row, &fb_cursor_col, ")\n", 0x0A);
+        
+        // Switch to process 0's page directory
+        paging_use_page_directory(_process_list[0].context.page_directory_virtual_addr);
+        
+        fb_puts(&fb_cursor_row, &fb_cursor_col, "[process] jumping to user mode...\n", 0x0E);
+        
+        // Execute user program at address 0x0
+        kernel_execute_user_program((void*) 0x0);
+        
+        // Should never reach here
+        fb_puts(&fb_cursor_row, &fb_cursor_col, "[process] ERROR: returned from user mode!\n", 0x0C);
+    } else {
+        fb_puts(&fb_cursor_row, &fb_cursor_col, "[process] FAILED to create init process: ", 0x0C);
+        fb_put_hex(&fb_cursor_row, &fb_cursor_col, init_pid, 0x0C);
+        fb_puts(&fb_cursor_row, &fb_cursor_col, "\n", 0x0C);
+    }
 
     // 8) Masuk loop keyboard (backup jika tidak lompat)
     fb_puts(&fb_cursor_row, &fb_cursor_col, ">> Ready. Ketik di sini...\n", 0x07);
