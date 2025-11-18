@@ -4,7 +4,7 @@
 #include "header/cpu/gdt.h"
 
 // Static process list
-static struct ProcessControlBlock _process_list[PROCESS_COUNT_MAX] = {0};
+struct ProcessControlBlock _process_list[PROCESS_COUNT_MAX] = {0};
 
 // Process manager state
 static struct ProcessManagerState process_manager_state = {
@@ -118,6 +118,16 @@ int32_t process_create_user_process(struct EXT2DriverRequest request) {
         new_pcb->memory.virtual_addr_used[i] = virtual_addr;
     }
 
+    // Initialize process context BEFORE reading filesystem
+    // This ensures context is valid even if FS read fails (for testing)
+    new_pcb->context.eip = (uint32_t) request.buf;
+    new_pcb->context.eflags = CPU_EFLAGS_BASE_FLAG | CPU_EFLAGS_FLAG_INTERRUPT_ENABLE;
+    new_pcb->context.page_directory_virtual_addr = page_dir;
+    
+    // Set up user stack at the last allocated page frame
+    new_pcb->context.cpu_register[4] = (uint32_t) new_pcb->memory.virtual_addr_used[page_frame_count_needed - 1] + PAGE_FRAME_SIZE - 4;
+    new_pcb->context.cpu_register[5] = new_pcb->context.cpu_register[4]; // EBP = ESP
+
     // Switch to new process page directory to load executable
     paging_use_page_directory(page_dir);
 
@@ -137,15 +147,8 @@ int32_t process_create_user_process(struct EXT2DriverRequest request) {
         goto exit_cleanup;
     }
 
-    // Initialize process context (CPU registers)
-    new_pcb->context.eip = (uint32_t) request.buf;
-    new_pcb->context.eflags = CPU_EFLAGS_BASE_FLAG | CPU_EFLAGS_FLAG_INTERRUPT_ENABLE;
-    
-    // Set up user stack at the last allocated page frame
-    new_pcb->context.cpu_register[4] = (uint32_t) new_pcb->memory.virtual_addr_used[page_frame_count_needed - 1] + PAGE_FRAME_SIZE - 4;
-    new_pcb->context.cpu_register[5] = new_pcb->context.cpu_register[4]; // EBP = ESP
-
     // Set process state to READY
+    new_pcb->state = PROCESS_STATE_READY;
     new_pcb->state = PROCESS_STATE_READY;
 
     // Add to active process list

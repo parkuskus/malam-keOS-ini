@@ -55,11 +55,13 @@ enum ProcessState {
 
 /**
  * Process Context - stores CPU register state for context switching
+ * Contains information needed for task to be able to get interrupted and resumed later
  */
 struct Context {
     uint32_t cpu_register[8]; // GPR: EAX, ECX, EDX, EBX, ESP, EBP, ESI, EDI
-    uint32_t eip;
-    uint32_t eflags;
+    uint32_t eip;              // CPU instruction counter to resume execution
+    uint32_t eflags;           // Flag register to load before resuming execution
+    struct PageDirectory *page_directory_virtual_addr; // CPU register CR3, containing pointer to active page directory
 };
 
 /**
