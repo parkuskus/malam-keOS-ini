@@ -9,6 +9,7 @@ extern struct ProcessControlBlock _process_list[PROCESS_COUNT_MAX];
 
 // Scheduler state
 static uint32_t current_running_pid = 0; // PID of currently running process
+static bool scheduler_enabled = false;    // Enable scheduler after init process starts
 
 // PIT (Programmable Interval Timer) configuration
 #define PIT_MAX_FREQUENCY 1193182
@@ -50,8 +51,25 @@ void scheduler_init(void) {
     // Set initial running process to 0 (init process)
     current_running_pid = 0;
     
+    // Scheduler starts disabled - will be enabled after init process starts
+    scheduler_enabled = false;
+    
     // Activate timer interrupt for preemptive scheduling
     activate_timer_interrupt();
+}
+
+/**
+ * Enable scheduler (called after init process starts running)
+ */
+void scheduler_enable(void) {
+    scheduler_enabled = true;
+}
+
+/**
+ * Check if scheduler is enabled
+ */
+bool scheduler_is_enabled(void) {
+    return scheduler_enabled;
 }
 
 /**
@@ -60,6 +78,11 @@ void scheduler_init(void) {
  * @param ctx Context to save to current running process control block
  */
 void scheduler_save_context_to_current_running_pcb(struct Context ctx) {
+    // Only save if scheduler is enabled
+    if (!scheduler_enabled) {
+        return;
+    }
+    
     // Find the PCB with current_running_pid
     for (int i = 0; i < PROCESS_COUNT_MAX; i++) {
         if (_process_list[i].metadata.pid == current_running_pid && 

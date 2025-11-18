@@ -94,6 +94,9 @@ void kernel_setup(void)
         // Switch to process 0's page directory
         paging_use_page_directory(_process_list[0].context.page_directory_virtual_addr);
         
+        // Set process 0 to RUNNING state before jumping
+        _process_list[0].state = PROCESS_STATE_RUNNING;
+        
         fb_puts(&fb_cursor_row, &fb_cursor_col, "[process] jumping to user mode...\n", 0x0E);
         
         // Execute user program at address 0x0

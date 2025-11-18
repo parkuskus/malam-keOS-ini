@@ -32,4 +32,14 @@ void scheduler_save_context_to_current_running_pcb(struct Context ctx);
  */
 __attribute__((noreturn)) void scheduler_switch_to_next_process(void);
 
+/**
+ * Enable scheduler (called after init process starts running)
+ */
+void scheduler_enable(void);
+
+/**
+ * Check if scheduler is enabled
+ */
+bool scheduler_is_enabled(void);
+
 #endif
