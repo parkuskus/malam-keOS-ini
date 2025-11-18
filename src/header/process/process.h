@@ -39,11 +39,11 @@
 #define CPU_EFLAGS_FLAG_ALTER_INSTRUCTION  0x80000000
 
 // Return code constant for process_create_user_process()
-#define PROCESS_CREATE_SUCCESS                   0
-#define PROCESS_CREATE_FAIL_MAX_PROCESS_EXCEEDED 1
-#define PROCESS_CREATE_FAIL_INVALID_ENTRYPOINT   2
-#define PROCESS_CREATE_FAIL_NOT_ENOUGH_MEMORY    3
-#define PROCESS_CREATE_FAIL_FS_READ_FAILURE      4
+// Positive values = PID (success), Negative values = error codes
+#define PROCESS_CREATE_FAIL_MAX_PROCESS_EXCEEDED -1
+#define PROCESS_CREATE_FAIL_INVALID_ENTRYPOINT   -2
+#define PROCESS_CREATE_FAIL_NOT_ENOUGH_MEMORY    -3
+#define PROCESS_CREATE_FAIL_FS_READ_FAILURE      -4
 
 /**
  * Process State - used by scheduler to determine process status
@@ -65,6 +65,14 @@ struct Context {
     uint32_t eip;              // CPU instruction counter to resume execution
     uint32_t eflags;           // Flag register to load before resuming execution
     struct PageDirectory *page_directory_virtual_addr; // CPU register CR3, containing pointer to active page directory
+    
+    // Segment registers - used for user mode execution
+    uint16_t cs;  // Code segment
+    uint16_t ds;  // Data segment
+    uint16_t es;  // Extra segment
+    uint16_t fs;  // General purpose segment
+    uint16_t gs;  // General purpose segment
+    uint16_t ss;  // Stack segment
 };
 
 /**

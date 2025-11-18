@@ -56,9 +56,10 @@ struct ProcessControlBlock* process_get_current_running_pcb_pointer(void) {
 
 /**
  * Create new user process and setup the virtual address space
+ * @return PID (>= 0) on success, negative error code on failure
  */
 int32_t process_create_user_process(struct EXT2DriverRequest request) {
-    int32_t retcode = PROCESS_CREATE_SUCCESS;
+    int32_t retcode = -1;  // Default to error
     
     // Check if we've reached max process count
     if (process_manager_state.active_process_count >= PROCESS_COUNT_MAX) {
@@ -130,15 +131,33 @@ int32_t process_create_user_process(struct EXT2DriverRequest request) {
     // Set page frame count
     new_pcb->memory.page_frame_used_count = page_frame_count_needed;
 
-    // Initialize process context BEFORE reading filesystem
-    // This ensures context is valid even if FS read fails (for testing)
+    // === [4.1.3.3] Context Initialization ===
+    // Initialize all general purpose registers to 0
+    for (int i = 0; i < 8; i++) {
+        new_pcb->context.cpu_register[i] = 0;
+    }
+    
+    // Set instruction pointer to entrypoint
     new_pcb->context.eip = (uint32_t) request.buf;
+    
+    // Set EFLAGS with base flag and interrupt enabled
     new_pcb->context.eflags = CPU_EFLAGS_BASE_FLAG | CPU_EFLAGS_FLAG_INTERRUPT_ENABLE;
+    
+    // Set page directory for this process
     new_pcb->context.page_directory_virtual_addr = page_dir;
     
     // Set up user stack at the last allocated page frame
-    new_pcb->context.cpu_register[4] = (uint32_t) new_pcb->memory.virtual_addr_used[page_frame_count_needed - 1] + PAGE_FRAME_SIZE - 4;
+    // ESP and EBP point to top of stack (grows downward)
+    new_pcb->context.cpu_register[4] = (uint32_t) new_pcb->memory.virtual_addr_used[page_frame_count_needed - 1] + PAGE_FRAME_SIZE - 4; // ESP
     new_pcb->context.cpu_register[5] = new_pcb->context.cpu_register[4]; // EBP = ESP
+    
+    // Set segment registers to user mode segments with privilege level 3 (RPL = 3)
+    new_pcb->context.cs = GDT_USER_CODE_SEGMENT_SELECTOR | 0x3;  // User code segment, RPL = 3
+    new_pcb->context.ds = GDT_USER_DATA_SEGMENT_SELECTOR | 0x3;  // User data segment, RPL = 3
+    new_pcb->context.es = GDT_USER_DATA_SEGMENT_SELECTOR | 0x3;  // Extra segment
+    new_pcb->context.fs = GDT_USER_DATA_SEGMENT_SELECTOR | 0x3;  // General purpose
+    new_pcb->context.gs = GDT_USER_DATA_SEGMENT_SELECTOR | 0x3;  // General purpose
+    new_pcb->context.ss = GDT_USER_DATA_SEGMENT_SELECTOR | 0x3;  // Stack segment, RPL = 3
 
     // Switch to new process page directory to load executable
     paging_use_page_directory(page_dir);
@@ -155,6 +174,11 @@ int32_t process_create_user_process(struct EXT2DriverRequest request) {
             paging_free_user_page_frame(page_dir, new_pcb->memory.virtual_addr_used[i]);
         }
         paging_free_page_directory(page_dir);
+        
+        // Clear PCB to reset it to clean state
+        memset(new_pcb, 0, sizeof(struct ProcessControlBlock));
+        new_pcb->state = PROCESS_STATE_INACTIVE;
+        
         retcode = PROCESS_CREATE_FAIL_FS_READ_FAILURE;
         goto exit_cleanup;
     }
@@ -165,6 +189,9 @@ int32_t process_create_user_process(struct EXT2DriverRequest request) {
     // Add to active process list
     process_manager_state.active_process_list[process_manager_state.active_process_count] = new_pcb;
     process_manager_state.active_process_count++;
+    
+    // Success: return PID
+    retcode = new_pcb->metadata.pid;
 
 exit_cleanup:
     return retcode;

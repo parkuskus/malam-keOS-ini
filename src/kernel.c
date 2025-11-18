@@ -38,6 +38,7 @@ void kernel_setup(void)
 
     // 2) Layar
     framebuffer_clear();
+    fb_scrollback_init();  // Initialize scrollback buffer
     fb_puts(&fb_cursor_row, &fb_cursor_col, "malam_keOS_ini - kernel online\n", 0x0F);
 
     // 3) Keyboard (unmask IRQ1)
@@ -59,6 +60,7 @@ void kernel_setup(void)
         else
             fb_puts(&fb_cursor_row, &fb_cursor_col, "[fs] ERROR init\n", 0x0C);
     }
+
 
     
     /* === [BARU] 7) Setup User Mode Execution === */

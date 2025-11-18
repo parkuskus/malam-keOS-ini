@@ -17,6 +17,7 @@ static volatile uint16_t kbd_head = 0, kbd_tail = 0;
 /* ===== Keyboard state ===== */
 static volatile bool shift_pressed = false;
 static volatile bool caps_lock_on = false;
+static volatile bool ctrl_pressed = false;
 
 static inline bool kbd_buf_push(char c) {
     uint16_t next = (kbd_head + 1) & (KBD_BUF_SIZE - 1);
@@ -129,9 +130,35 @@ void keyboard_isr(void) {
         return;
     }
 
+    /* Handle Ctrl key press and release */
+    if (sc == 0x1D) {  // Left Ctrl pressed
+        ctrl_pressed = true;
+        pic_ack(IRQ_KEYBOARD);
+        return;
+    }
+    if (sc == 0x9D) {  // Left Ctrl released
+        ctrl_pressed = false;
+        pic_ack(IRQ_KEYBOARD);
+        return;
+    }
+
     /* Handle Caps Lock toggle */
     if (sc == 0x3A) {  // Caps Lock pressed
         caps_lock_on = !caps_lock_on;
+        pic_ack(IRQ_KEYBOARD);
+        return;
+    }
+
+    /* Handle Arrow Up/Down for scrollback (when Ctrl is pressed) */
+    if (ctrl_pressed && (sc == 0x48 || sc == 0x50)) {  // Ctrl + Arrow Up/Down
+        fb_scrollback_handle_key(sc);
+        pic_ack(IRQ_KEYBOARD);
+        return;
+    }
+
+    /* Handle Page Up/Down for scrollback (alternative) */
+    if (sc == 0x49 || sc == 0x51) {  // Page Up/Down
+        fb_scrollback_handle_key(sc);
         pic_ack(IRQ_KEYBOARD);
         return;
     }

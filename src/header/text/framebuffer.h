@@ -9,6 +9,11 @@
 #define CURSOR_PORT_CMD 0x03D4
 #define CURSOR_PORT_DATA 0x03D5
 
+// Scrollback buffer configuration
+#define SCROLLBACK_LINES 100  // Total lines to keep in history (including visible 25)
+#define VGA_WIDTH 80
+#define VGA_HEIGHT 25
+
 /**
  * Terminal framebuffer
  * Resolution: 80x25
@@ -57,5 +62,11 @@ void puts(const char *str, uint32_t len, uint8_t color) ;
 void putchar(char c, uint8_t color);
 
 void fb_put_hex(uint8_t *row, uint8_t *col, uint32_t val, uint8_t attr);
+
+// Scrollback buffer functions
+void fb_scrollback_init(void);
+void fb_scrollback_scroll_up(void);    // Scroll view up (see older content)
+void fb_scrollback_scroll_down(void);  // Scroll view down (see newer content)
+void fb_scrollback_handle_key(uint8_t scancode);
 
 #endif
