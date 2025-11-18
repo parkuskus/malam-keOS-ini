@@ -101,7 +101,8 @@ void main_interrupt_handler(struct InterruptFrame frame)
     {
     case PIC1_OFFSET + IRQ_TIMER: // usually 0x20
         pic_ack(IRQ_TIMER);
-        // TODO: timer handling (ticks/scheduler) kalau diperlukan
+        // Timer interrupt - trigger scheduler for preemptive multitasking
+        // TODO: Call scheduler_switch_to_next_process() when scheduler is ready
         break;
 
     case PIC1_OFFSET + IRQ_KEYBOARD: // usually 0x21
