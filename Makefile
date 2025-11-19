@@ -37,7 +37,8 @@ OBJS := \
 	$(BIN)/filesystem/ext2.o \
 	$(BIN)/memory/paging.o \
 	$(BIN)/stdlib/string.o \
-	$(BIN)/process/process.o
+	$(BIN)/process/process.o \
+	$(BIN)/process/scheduler.o
 
 # ==== PHONY
 .PHONY: build just-build run iso clean dirs disk inserter user-shell insert-shell

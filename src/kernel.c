@@ -63,7 +63,12 @@ void kernel_setup(void)
     gdt_install_tss();
     set_tss_register();
     
-    // 7) Shell request - create init process (Process 0)
+    // 7) Initialize scheduler (activate timer interrupt for preemptive scheduling)
+    extern void scheduler_init(void);
+    scheduler_init();
+    fb_puts(&fb_cursor_row, &fb_cursor_col, "[scheduler] timer interrupt activated\n", 0x0B);
+    
+    // 8) Shell request - create init process (Process 0)
     fb_puts(&fb_cursor_row, &fb_cursor_col, "[process] creating init process (shell)...\n", 0x0E);
     
     struct EXT2DriverRequest request = {
@@ -88,6 +93,9 @@ void kernel_setup(void)
         
         // Switch to process 0's page directory
         paging_use_page_directory(_process_list[0].context.page_directory_virtual_addr);
+        
+        // Set process 0 to RUNNING state before jumping
+        _process_list[0].state = PROCESS_STATE_RUNNING;
         
         fb_puts(&fb_cursor_row, &fb_cursor_col, "[process] jumping to user mode...\n", 0x0E);
         

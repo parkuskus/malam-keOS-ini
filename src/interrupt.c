@@ -9,6 +9,7 @@
 #include "header/filesystem/ext2.h"
 #include "header/text/framebuffer.h"
 #include "header/driver/disk.h"
+#include "header/process/process.h"
 
 #ifndef USER_SPACE_LIMIT
 #define USER_SPACE_LIMIT 0x00400000U /* user region: 0x00000000 .. 0x003FFFFF (4 MiB) */
@@ -92,6 +93,53 @@ void debug_print(const char* s, uint8_t attr) {
     while (*s) framebuffer_write(row, col++, *s++, attr, 0);
 }
 
+/**
+ * Convert InterruptFrame to Process Context
+ * Maps CPU register state from interrupt to context struct
+ */
+static struct Context interrupt_frame_to_context(struct InterruptFrame frame) {
+    struct Context ctx;
+    
+    // Map general purpose registers (different order in InterruptFrame vs Context)
+    // Context: EAX, ECX, EDX, EBX, ESP, EBP, ESI, EDI
+    // CPURegister: EDI, ESI, EBP, ESP, EBX, EDX, ECX, EAX (from pushad)
+    ctx.cpu_register[0] = frame.cpu.general.eax;
+    ctx.cpu_register[1] = frame.cpu.general.ecx;
+    ctx.cpu_register[2] = frame.cpu.general.edx;
+    ctx.cpu_register[3] = frame.cpu.general.ebx;
+    ctx.cpu_register[4] = frame.cpu.stack.esp;  // Will be updated from int_stack for interprivilege
+    ctx.cpu_register[5] = frame.cpu.stack.ebp;
+    ctx.cpu_register[6] = frame.cpu.index.esi;
+    ctx.cpu_register[7] = frame.cpu.index.edi;
+    
+    // EIP, CS, EFLAGS from interrupt stack
+    ctx.eip = frame.int_stack.eip;
+    ctx.eflags = frame.int_stack.eflags;
+    
+    // Segment registers
+    ctx.cs = (uint16_t) frame.int_stack.cs;
+    ctx.ds = (uint16_t) frame.cpu.segment.ds;
+    ctx.es = (uint16_t) frame.cpu.segment.es;
+    ctx.fs = (uint16_t) frame.cpu.segment.fs;
+    ctx.gs = (uint16_t) frame.cpu.segment.gs;
+    
+    // SS - check if interprivilege interrupt (bit 0-1 of CS = privilege level)
+    if ((frame.int_stack.cs & 0x3) != 0) {
+        // Interprivilege: user to kernel, SS and ESP available on interrupt stack
+        // SS is at [ebp + sizeof(InterruptFrame)] in memory
+        // For now, use user data segment selector
+        ctx.ss = 0x20 | 0x3;  // User data segment with RPL=3
+    } else {
+        // Intraprivilege: kernel to kernel
+        ctx.ss = 0x10;  // Kernel data segment
+    }
+    
+    // Page directory will be set by scheduler
+    ctx.page_directory_virtual_addr = NULL;
+    
+    return ctx;
+}
+
 /* ==== Main interrupt dispatcher (called from ASM stubs) ==== */
 void main_interrupt_handler(struct InterruptFrame frame)
 {
@@ -101,7 +149,24 @@ void main_interrupt_handler(struct InterruptFrame frame)
     {
     case PIC1_OFFSET + IRQ_TIMER: // usually 0x20
         pic_ack(IRQ_TIMER);
-        // TODO: timer handling (ticks/scheduler) kalau diperlukan
+        // Timer interrupt - save context and trigger scheduler (if enabled)
+        {
+            extern bool scheduler_is_enabled(void);
+            extern void scheduler_save_context_to_current_running_pcb(struct Context ctx);
+            extern void scheduler_switch_to_next_process(void) __attribute__((noreturn));
+            
+            // Only do context switch if scheduler is enabled
+            if (scheduler_is_enabled()) {
+                // Convert interrupt frame to context
+                struct Context current_context = interrupt_frame_to_context(frame);
+                
+                // Save context to current running process
+                scheduler_save_context_to_current_running_pcb(current_context);
+                
+                // Switch to next process (does not return)
+                scheduler_switch_to_next_process();
+            }
+        }
         break;
 
     case PIC1_OFFSET + IRQ_KEYBOARD: // usually 0x21
