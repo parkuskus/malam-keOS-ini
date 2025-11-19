@@ -96,7 +96,8 @@ void kernel_setup(void)
     scheduler_init();
     fb_puts(&fb_cursor_row, &fb_cursor_col, "[scheduler] timer interrupt activated\n", 0x0B);
     
-    // Enable scheduler for context switching (Stage 2 test)
+    // Enable scheduler for context switching
+    // Kernel interrupts will be ignored (checked in IRQ0 handler)
     extern void scheduler_enable(void);
     scheduler_enable();
     fb_puts(&fb_cursor_row, &fb_cursor_col, "[scheduler] context switching enabled\n", 0x0B);

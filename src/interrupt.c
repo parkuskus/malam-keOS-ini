@@ -10,6 +10,7 @@
 #include "header/text/framebuffer.h"
 #include "header/driver/disk.h"
 #include "header/process/process.h"
+#include "header/process/scheduler.h"
 
 #ifndef USER_SPACE_LIMIT
 #define USER_SPACE_LIMIT 0x00400000U /* user region: 0x00000000 .. 0x003FFFFF (4 MiB) */
@@ -101,10 +102,7 @@ void debug_print(const char* s, uint8_t attr) {
  * @param info Pointer to InterruptFrame
  * @param out_esp Output for user ESP
  * @param out_ss Output for user SS
- * 
- * NOTE: Currently unused - kept for future multi-process implementation
  */
-__attribute__((unused))
 static void get_user_stack_info(struct InterruptFrame *info, uint32_t *out_esp, uint16_t *out_ss) {
     // Check if this is interprivilege interrupt (user->kernel)
     // CS has RPL bits 0-1, if non-zero then from user mode
@@ -129,11 +127,7 @@ static void get_user_stack_info(struct InterruptFrame *info, uint32_t *out_esp, 
  * 
  * @param info Pointer to InterruptFrame (needed to access stack beyond struct)
  * @return Context struct with all CPU state
- * 
- * NOTE: Currently unused for single-process test (4.2.3)
- * Will be needed for multi-process scheduling (4.3+)
  */
-__attribute__((unused))
 static struct Context interrupt_frame_to_context_ptr(struct InterruptFrame *info) {
     struct Context ctx;
     
@@ -183,18 +177,54 @@ static struct Context interrupt_frame_to_context_ptr(struct InterruptFrame *info
 }
 
 /* ==== Main interrupt dispatcher (called from ASM stubs) ==== */
-void main_interrupt_handler(struct InterruptFrame frame)
+void main_interrupt_handler(struct InterruptFrame *frame)
 {
-    uint32_t vec = frame.int_number;
+    uint32_t vec = frame->int_number;
 
     switch (vec)
     {
     case PIC1_OFFSET + IRQ_TIMER: // usually 0x20
         pic_ack(IRQ_TIMER);
-        // Timer interrupt - scheduler preemption point
-        // For single-process test (4.2.3): scheduler enabled but no context switch needed
-        // Round Robin selects same process, so just return from interrupt naturally
-        // Hardware IRET will restore all state automatically
+        // Timer interrupt - save context and trigger scheduler (if enabled)
+        {
+            extern bool scheduler_is_enabled(void);
+            extern void scheduler_save_context_to_current_running_pcb(struct Context ctx);
+            extern void scheduler_switch_to_next_process(void) __attribute__((noreturn));
+            extern struct ProcessControlBlock* process_get_current_running_pcb_pointer(void);
+            
+            // Check if interrupt came from USER mode (not kernel)
+            // CS with RPL=3 means user mode (interrupt from user process)
+            // Skip kernel interrupts to avoid saving kernel context
+            uint16_t cs = (uint16_t)frame->int_stack.cs;
+            bool from_user = (cs & 0x3) == 0x3;
+            
+            if (!from_user) {
+                // Interrupt from KERNEL mode - ignore
+                break;
+            }
+            
+            // Only do context switch if scheduler is enabled
+            if (scheduler_is_enabled()) {
+                // Get current running process
+                struct ProcessControlBlock *current_pcb = process_get_current_running_pcb_pointer();
+                if (current_pcb == NULL) {
+                    break;  // No running process, skip context switch
+                }
+                
+                // Convert interrupt frame to context
+                // Frame is now pointer to original stack - ESP/SS extraction works!
+                struct Context current_context = interrupt_frame_to_context_ptr(frame);
+                
+                // Set page directory pointer from current PCB
+                current_context.page_directory_virtual_addr = current_pcb->context.page_directory_virtual_addr;
+                
+                // Save context to current running process
+                scheduler_save_context_to_current_running_pcb(current_context);
+                
+                // Switch to next process (does not return)
+                scheduler_switch_to_next_process();
+            }
+        }
         break;
 
     case PIC1_OFFSET + IRQ_KEYBOARD: // usually 0x21
@@ -206,7 +236,7 @@ void main_interrupt_handler(struct InterruptFrame frame)
         
         // debug_print("[syscall handler hit]\n", 0x0E);
         // puts("HIIII", 5, 0xF);
-        syscall(frame);
+        syscall(*frame);  // Pass by value for syscall (needs to modify frame)
         break;
 
     default:
@@ -547,5 +577,17 @@ void syscall(struct InterruptFrame frame) {
             fb_cursor_col = 0;
             framebuffer_set_cursor(0, 0);
             break;
+        case 10: { /* exit syscall */
+            struct ProcessControlBlock *current_pcb = process_get_current_running_pcb_pointer();
+            if (current_pcb != NULL) {
+                uint32_t pid = current_pcb->metadata.pid;
+                process_destroy(pid);
+                current_pcb->state = PROCESS_STATE_INACTIVE;
+                scheduler_switch_to_next_process();
+            } else {
+                while (1) { __asm__ volatile("hlt"); }
+            }
+            break;
+        }
     }
 }

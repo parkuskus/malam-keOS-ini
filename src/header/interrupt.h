@@ -169,10 +169,11 @@ void pic_remap(void);
  * If inter-privilege interrupt raised, SS and ESP is automatically out of main_interrupt_handler()
  * parameter. Can be checked with ((int*) info) + 4 for user $esp, 5 for user $ss
  *
- * Again, this function is not for normal function call, all parameter will be automatically set when interrupt is called.
- * @param frame Information about CPU during interrupt is raised
+ * UPDATED: Now receives POINTER to InterruptFrame (not by value)
+ * This allows correct extraction of ESP/SS from original interrupt stack
+ * @param frame Pointer to InterruptFrame on interrupt stack
  */
-void main_interrupt_handler(struct InterruptFrame frame);
+void main_interrupt_handler(struct InterruptFrame *frame);
 
 
 void debug_print(const char* s, uint8_t attr);
