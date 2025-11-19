@@ -95,6 +95,34 @@ void scheduler_save_context_to_current_running_pcb(struct Context ctx) {
 }
 
 /**
+ * Debug helper: Print CR3 register value (for Virtual Address Space debugging)
+ * Only compiled when DEBUG_CR3 is defined
+ */
+#ifdef DEBUG_CR3
+#include "header/text/framebuffer.h"
+
+static void scheduler_debug_cr3(const char* label, uint32_t cr3_value, uint8_t row) {
+    // Print label character by character
+    for (int i = 0; label[i] != '\0' && i < 20; i++) {
+        framebuffer_write(row, i, label[i], 0xE, 0);
+    }
+    
+    // Convert CR3 to hex string
+    char hex[11] = "0x";
+    for (int i = 9; i >= 2; i--) {
+        hex[i] = "0123456789ABCDEF"[cr3_value & 0xF];
+        cr3_value >>= 4;
+    }
+    hex[10] = '\0';
+    
+    // Print hex value
+    for (int i = 0; i < 10; i++) {
+        framebuffer_write(row, 20 + i, hex[i], 0xF, 0);
+    }
+}
+#endif
+
+/**
  * Round Robin Scheduling Algorithm
  * Select next process to run in circular order
  * 
@@ -133,9 +161,23 @@ static int32_t scheduler_round_robin(void) {
 
 /**
  * Trigger the scheduler algorithm and context switch to new process
+ * 
+ * Process Switch Protocol (4.2.2.2):
+ * 1. Save current process state (RUNNING -> READY)
+ * 2. Select next process using scheduling algorithm
+ * 3. Update process metadata (state, current_running_pid)
+ * 4. Switch virtual address space (CR3 register via paging_use_page_directory)
+ * 5. Restore CPU registers (process_context_switch assembly)
+ * 
+ * This function implements full context switch including:
+ * - CPU Register Context (4.2.2.1): All GPRs, EIP, EFLAGS, segments
+ * - Virtual Address Space (4.2.2.2): Page directory switch (CR3)
+ * 
+ * @note This function does NOT return - it jumps to selected process via iret
  */
 __attribute__((noreturn)) 
 void scheduler_switch_to_next_process(void) {
+    // Step 1: Save current process state
     // Set current running process to READY (if it was RUNNING)
     for (int i = 0; i < PROCESS_COUNT_MAX; i++) {
         if (_process_list[i].state == PROCESS_STATE_RUNNING) {
@@ -144,6 +186,7 @@ void scheduler_switch_to_next_process(void) {
         }
     }
     
+    // Step 2: Select next process
     // Use Round Robin algorithm to select next process
     int32_t next_process_index = scheduler_round_robin();
     
@@ -154,13 +197,70 @@ void scheduler_switch_to_next_process(void) {
         }
     }
     
+    // Step 3: Update process metadata
     // Update state and current running PID
     _process_list[next_process_index].state = PROCESS_STATE_RUNNING;
     current_running_pid = _process_list[next_process_index].metadata.pid;
     
-    // Switch to process's page directory
+    // Step 4: Switch virtual address space (4.2.2.2)
+    // Change CR3 register to point to new process's page directory
+    // This switches the entire virtual address space to the new process
+    
+    // Debug: Print CR3 values before and after switch
+    #ifdef DEBUG_CR3
+    uint32_t old_cr3, new_cr3;
+    __asm__ volatile("mov %%cr3, %0" : "=r"(old_cr3));
+    scheduler_debug_cr3("CR3 Before:", old_cr3, 22);
+    #endif
+    
     paging_use_page_directory(_process_list[next_process_index].context.page_directory_virtual_addr);
     
-    // Context switch to the selected process
+    #ifdef DEBUG_CR3
+    __asm__ volatile("mov %%cr3, %0" : "=r"(new_cr3));
+    scheduler_debug_cr3("CR3 After: ", new_cr3, 23);
+    
+    // Print page directory virtual address
+    uint32_t pd_addr = (uint32_t)_process_list[next_process_index].context.page_directory_virtual_addr;
+    const char *label = "PD Virtual:";
+    for (int i = 0; label[i] != '\0'; i++) {
+        framebuffer_write(24, i, label[i], 0xE, 0);
+    }
+    char hex[11] = "0x";
+    for (int i = 9; i >= 2; i--) {
+        hex[i] = "0123456789ABCDEF"[pd_addr & 0xF];
+        pd_addr >>= 4;
+    }
+    hex[10] = '\0';
+    for (int i = 0; i < 10; i++) {
+        framebuffer_write(24, 20 + i, hex[i], 0xF, 0);
+    }
+    #endif
+    
+    // Debug: Bochs breakpoint for debugger inspection
+    #ifdef DEBUG_CONTEXT_SWITCH
+    // Breakpoint here to inspect CR3 values in debugger
+    __asm__ volatile("xchg %bx, %bx");  // Bochs magic breakpoint
+    #endif
+    
+    // Step 5: Restore CPU registers (4.2.2.1)
+    // Load all registers from context and jump to process (via iret)
+    // This completes the context switch - does NOT return
+    
+    // DEBUG: Print context switch counter
+    #ifdef DEBUG_CONTEXT_SWITCH_COUNT
+    static uint32_t switch_count = 0;
+    switch_count++;
+    if (switch_count % 1000 == 0) {
+        extern void framebuffer_write(uint8_t row, uint8_t col, char c, uint8_t fg, uint8_t bg);
+        char msg[20] = "CS:";
+        for (int i = 7; i >= 0; i--) {
+            msg[3+7-i] = "0123456789ABCDEF"[(switch_count >> (i*4)) & 0xF];
+        }
+        for (int i = 0; i < 11; i++) {
+            framebuffer_write(0, 60+i, msg[i], 0x0E, 0);
+        }
+    }
+    #endif
+    
     process_context_switch(_process_list[next_process_index].context);
 }
