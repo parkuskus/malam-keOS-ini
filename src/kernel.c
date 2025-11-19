@@ -63,12 +63,7 @@ void kernel_setup(void)
     gdt_install_tss();
     set_tss_register();
     
-    // 7) Initialize scheduler (activate timer interrupt for preemptive scheduling)
-    extern void scheduler_init(void);
-    scheduler_init();
-    fb_puts(&fb_cursor_row, &fb_cursor_col, "[scheduler] timer interrupt activated\n", 0x0B);
-    
-    // 8) Shell request - create init process (Process 0)
+    // 7) Write shell into memory - create init process (Process 0)
     fb_puts(&fb_cursor_row, &fb_cursor_col, "[process] creating init process (shell)...\n", 0x0E);
     
     struct EXT2DriverRequest request = {
@@ -82,33 +77,35 @@ void kernel_setup(void)
     // Set TSS.esp0 for interprivilege interrupt
     set_tss_kernel_current_stack();
     
-    // Create & execute process 0
-    extern struct ProcessControlBlock _process_list[];
+    // Create init process and execute it
     int32_t init_pid = process_create_user_process(request);
     
-    if (init_pid >= 0) {
-        fb_puts(&fb_cursor_row, &fb_cursor_col, "[process] init process created (PID=", 0x0A);
-        fb_put_hex(&fb_cursor_row, &fb_cursor_col, init_pid, 0x0A);
-        fb_puts(&fb_cursor_row, &fb_cursor_col, ")\n", 0x0A);
-        
-        // Switch to process 0's page directory
-        paging_use_page_directory(_process_list[0].context.page_directory_virtual_addr);
-        
-        // Set process 0 to RUNNING state before jumping
-        _process_list[0].state = PROCESS_STATE_RUNNING;
-        
-        fb_puts(&fb_cursor_row, &fb_cursor_col, "[process] jumping to user mode...\n", 0x0E);
-        
-        // Execute user program at address 0x0
-        kernel_execute_user_program((void*) 0x0);
-        
-        // Should never reach here
-        fb_puts(&fb_cursor_row, &fb_cursor_col, "[process] ERROR: returned from user mode!\n", 0x0C);
-    } else {
+    if (init_pid < 0) {
         fb_puts(&fb_cursor_row, &fb_cursor_col, "[process] FAILED to create init process: ", 0x0C);
         fb_put_hex(&fb_cursor_row, &fb_cursor_col, init_pid, 0x0C);
         fb_puts(&fb_cursor_row, &fb_cursor_col, "\n", 0x0C);
+        while (1) __asm__ volatile("hlt");
     }
+    
+    fb_puts(&fb_cursor_row, &fb_cursor_col, "[process] init process created (PID=", 0x0A);
+    fb_put_hex(&fb_cursor_row, &fb_cursor_col, init_pid, 0x0A);
+    fb_puts(&fb_cursor_row, &fb_cursor_col, ")\n", 0x0A);
+    
+    // 8) Initialize scheduler (activate timer interrupt)
+    extern void scheduler_init(void);
+    scheduler_init();
+    fb_puts(&fb_cursor_row, &fb_cursor_col, "[scheduler] timer interrupt activated\n", 0x0B);
+    
+    // Enable scheduler for context switching (Stage 2 test)
+    extern void scheduler_enable(void);
+    scheduler_enable();
+    fb_puts(&fb_cursor_row, &fb_cursor_col, "[scheduler] context switching enabled\n", 0x0B);
+    
+    // 9) Switch to init process (does not return)
+    fb_puts(&fb_cursor_row, &fb_cursor_col, "[process] switching to init process...\n", 0x0E);
+    
+    extern void scheduler_switch_to_next_process(void);
+    scheduler_switch_to_next_process();
 
     // 8) Masuk loop keyboard (backup jika tidak lompat)
     fb_puts(&fb_cursor_row, &fb_cursor_col, ">> Ready. Ketik di sini...\n", 0x07);

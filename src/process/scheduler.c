@@ -245,5 +245,22 @@ void scheduler_switch_to_next_process(void) {
     // Step 5: Restore CPU registers (4.2.2.1)
     // Load all registers from context and jump to process (via iret)
     // This completes the context switch - does NOT return
+    
+    // DEBUG: Print context switch counter
+    #ifdef DEBUG_CONTEXT_SWITCH_COUNT
+    static uint32_t switch_count = 0;
+    switch_count++;
+    if (switch_count % 1000 == 0) {
+        extern void framebuffer_write(uint8_t row, uint8_t col, char c, uint8_t fg, uint8_t bg);
+        char msg[20] = "CS:";
+        for (int i = 7; i >= 0; i--) {
+            msg[3+7-i] = "0123456789ABCDEF"[(switch_count >> (i*4)) & 0xF];
+        }
+        for (int i = 0; i < 11; i++) {
+            framebuffer_write(0, 60+i, msg[i], 0x0E, 0);
+        }
+    }
+    #endif
+    
     process_context_switch(_process_list[next_process_index].context);
 }

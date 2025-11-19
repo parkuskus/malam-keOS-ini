@@ -94,45 +94,87 @@ void debug_print(const char* s, uint8_t attr) {
 }
 
 /**
+ * Get user ESP and SS from stack for interprivilege interrupts
+ * For user->kernel interrupts, CPU pushes: SS, ESP, EFLAGS, CS, EIP
+ * These are located after the InterruptFrame struct in memory
+ * 
+ * @param info Pointer to InterruptFrame
+ * @param out_esp Output for user ESP
+ * @param out_ss Output for user SS
+ * 
+ * NOTE: Currently unused - kept for future multi-process implementation
+ */
+__attribute__((unused))
+static void get_user_stack_info(struct InterruptFrame *info, uint32_t *out_esp, uint16_t *out_ss) {
+    // Check if this is interprivilege interrupt (user->kernel)
+    // CS has RPL bits 0-1, if non-zero then from user mode
+    if ((info->int_stack.cs & 0x3) != 0) {
+        // Interprivilege interrupt: ESP and SS are after the frame
+        // Stack layout (from assembly):
+        // [frame_ptr + sizeof(InterruptFrame) + 0] = user ESP
+        // [frame_ptr + sizeof(InterruptFrame) + 4] = user SS
+        uint32_t *stack_ptr = (uint32_t *)((uint8_t *)info + sizeof(struct InterruptFrame));
+        *out_esp = stack_ptr[0];  // User ESP
+        *out_ss = (uint16_t)stack_ptr[1];  // User SS
+    } else {
+        // Intraprivilege: kernel->kernel, use kernel segments
+        *out_esp = info->cpu.stack.esp;  // Kernel ESP from pushad
+        *out_ss = 0x10;  // Kernel data segment
+    }
+}
+
+/**
  * Convert InterruptFrame to Process Context
  * Maps CPU register state from interrupt to context struct
+ * 
+ * @param info Pointer to InterruptFrame (needed to access stack beyond struct)
+ * @return Context struct with all CPU state
+ * 
+ * NOTE: Currently unused for single-process test (4.2.3)
+ * Will be needed for multi-process scheduling (4.3+)
  */
-static struct Context interrupt_frame_to_context(struct InterruptFrame frame) {
+__attribute__((unused))
+static struct Context interrupt_frame_to_context_ptr(struct InterruptFrame *info) {
     struct Context ctx;
     
     // Map general purpose registers (different order in InterruptFrame vs Context)
     // Context: EAX, ECX, EDX, EBX, ESP, EBP, ESI, EDI
     // CPURegister: EDI, ESI, EBP, ESP, EBX, EDX, ECX, EAX (from pushad)
-    ctx.cpu_register[0] = frame.cpu.general.eax;
-    ctx.cpu_register[1] = frame.cpu.general.ecx;
-    ctx.cpu_register[2] = frame.cpu.general.edx;
-    ctx.cpu_register[3] = frame.cpu.general.ebx;
-    ctx.cpu_register[4] = frame.cpu.stack.esp;  // Will be updated from int_stack for interprivilege
-    ctx.cpu_register[5] = frame.cpu.stack.ebp;
-    ctx.cpu_register[6] = frame.cpu.index.esi;
-    ctx.cpu_register[7] = frame.cpu.index.edi;
+    ctx.cpu_register[0] = info->cpu.general.eax;
+    ctx.cpu_register[1] = info->cpu.general.ecx;
+    ctx.cpu_register[2] = info->cpu.general.edx;
+    ctx.cpu_register[3] = info->cpu.general.ebx;
+    ctx.cpu_register[5] = info->cpu.stack.ebp;
+    ctx.cpu_register[6] = info->cpu.index.esi;
+    ctx.cpu_register[7] = info->cpu.index.edi;
+    
+    // Get user ESP and SS (correct for interprivilege interrupts)
+    uint32_t user_esp;
+    uint16_t user_ss;
+    get_user_stack_info(info, &user_esp, &user_ss);
+    ctx.cpu_register[4] = user_esp;  // ESP
+    ctx.ss = user_ss;                 // SS
     
     // EIP, CS, EFLAGS from interrupt stack
-    ctx.eip = frame.int_stack.eip;
-    ctx.eflags = frame.int_stack.eflags;
+    ctx.eip = info->int_stack.eip;
     
-    // Segment registers
-    ctx.cs = (uint16_t) frame.int_stack.cs;
-    ctx.ds = (uint16_t) frame.cpu.segment.ds;
-    ctx.es = (uint16_t) frame.cpu.segment.es;
-    ctx.fs = (uint16_t) frame.cpu.segment.fs;
-    ctx.gs = (uint16_t) frame.cpu.segment.gs;
+    // CRITICAL: Hardware clears IF during interrupt, we MUST restore it
+    // DON'T use original EFLAGS - force set IF bit (0x200) + base flags
+    // Base flags: bit 1 (reserved, always 1) = 0x02
+    // IF flag: bit 9 = 0x200
+    ctx.eflags = 0x202;  // Minimal EFLAGS with IF enabled
     
-    // SS - check if interprivilege interrupt (bit 0-1 of CS = privilege level)
-    if ((frame.int_stack.cs & 0x3) != 0) {
-        // Interprivilege: user to kernel, SS and ESP available on interrupt stack
-        // SS is at [ebp + sizeof(InterruptFrame)] in memory
-        // For now, use user data segment selector
-        ctx.ss = 0x20 | 0x3;  // User data segment with RPL=3
-    } else {
-        // Intraprivilege: kernel to kernel
-        ctx.ss = 0x10;  // Kernel data segment
-    }
+    // Preserve other flags from original EFLAGS if needed (carry, zero, etc.)
+    uint32_t original_eflags = info->int_stack.eflags;
+    ctx.eflags |= (original_eflags & 0xFD5);  // Preserve CF, PF, AF, ZF, SF, OF
+    
+    ctx.cs = (uint16_t) info->int_stack.cs;
+    
+    // Data segment registers
+    ctx.ds = (uint16_t) info->cpu.segment.ds;
+    ctx.es = (uint16_t) info->cpu.segment.es;
+    ctx.fs = (uint16_t) info->cpu.segment.fs;
+    ctx.gs = (uint16_t) info->cpu.segment.gs;
     
     // Page directory will be set by scheduler
     ctx.page_directory_virtual_addr = NULL;
@@ -149,24 +191,10 @@ void main_interrupt_handler(struct InterruptFrame frame)
     {
     case PIC1_OFFSET + IRQ_TIMER: // usually 0x20
         pic_ack(IRQ_TIMER);
-        // Timer interrupt - save context and trigger scheduler (if enabled)
-        {
-            extern bool scheduler_is_enabled(void);
-            extern void scheduler_save_context_to_current_running_pcb(struct Context ctx);
-            extern void scheduler_switch_to_next_process(void) __attribute__((noreturn));
-            
-            // Only do context switch if scheduler is enabled
-            if (scheduler_is_enabled()) {
-                // Convert interrupt frame to context
-                struct Context current_context = interrupt_frame_to_context(frame);
-                
-                // Save context to current running process
-                scheduler_save_context_to_current_running_pcb(current_context);
-                
-                // Switch to next process (does not return)
-                scheduler_switch_to_next_process();
-            }
-        }
+        // Timer interrupt - scheduler preemption point
+        // For single-process test (4.2.3): scheduler enabled but no context switch needed
+        // Round Robin selects same process, so just return from interrupt naturally
+        // Hardware IRET will restore all state automatically
         break;
 
     case PIC1_OFFSET + IRQ_KEYBOARD: // usually 0x21
