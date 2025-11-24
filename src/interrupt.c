@@ -314,7 +314,14 @@ static void syscall(struct InterruptFrame *frame) {
                     dst[i] = kernel_read_buf[i];
                 }
             }
-            
+
+            // Write actual bytes-read back into the user request struct so callers
+            // (e.g., cat) can see how many bytes were returned.
+            {
+                struct EXT2DriverRequest *orig_user_req = (struct EXT2DriverRequest *)frame->cpu.general.ebx;
+                orig_user_req->buffer_size = kernel_req.buffer_size;
+            }
+
             *ret_ptr = ret;
             break;
         }
@@ -625,6 +632,7 @@ static void syscall(struct InterruptFrame *frame) {
             scheduler_switch_to_next_process();
             break; }
         case 11: { /* create user process */
+            
             struct EXT2DriverRequest *user_req = (struct EXT2DriverRequest *)frame->cpu.general.ebx;
             int32_t *ret_ptr = (int32_t *)frame->cpu.general.ecx;
 
@@ -649,6 +657,18 @@ static void syscall(struct InterruptFrame *frame) {
             // Call process creation
             int32_t pid = process_create_user_process(kernel_req);
             if (ret_ptr) *ret_ptr = pid;
+
+            // Diagnostic: print create result to framebuffer
+            if (pid >= 0) {
+                fb_puts(&fb_cursor_row, &fb_cursor_col, "[create] PID=", 0x0A);
+                fb_put_hex(&fb_cursor_row, &fb_cursor_col, (uint32_t)pid, 0x0A);
+                fb_puts(&fb_cursor_row, &fb_cursor_col, "\n", 0x0A);
+            } else {
+                fb_puts(&fb_cursor_row, &fb_cursor_col, "[create] ERR=", 0x0C);
+                fb_put_hex(&fb_cursor_row, &fb_cursor_col, (uint32_t)pid, 0x0C);
+                fb_puts(&fb_cursor_row, &fb_cursor_col, "\n", 0x0C);
+            }
+
             break; }
 
         case 12: { /* kill process by pid */
