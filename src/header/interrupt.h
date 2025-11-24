@@ -177,7 +177,8 @@ void main_interrupt_handler(struct InterruptFrame frame);
 
 void debug_print(const char* s, uint8_t attr);
 
-// For Chapter 3.3.1 Syscall, god help me
-void syscall(struct InterruptFrame frame);
+// Kernel syscall ISR prototype removed from public header to avoid
+// collision with user-space syscall wrapper. The handler is defined
+// as an internal function inside `src/interrupt.c`.
 
 #endif

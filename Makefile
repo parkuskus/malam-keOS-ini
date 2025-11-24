@@ -34,6 +34,7 @@ OBJS := \
 	$(BIN)/intsetup.o \
 	$(BIN)/keyboard.o \
 	$(BIN)/driver/disk.o \
+	$(BIN)/driver/cmos.o \
 	$(BIN)/filesystem/ext2.o \
 	$(BIN)/memory/paging.o \
 	$(BIN)/stdlib/string.o \
@@ -130,10 +131,33 @@ user-shell:
 	@rm -f *.o
 
 
+user-clock:
+	@$(AS) $(AFLAGS) src/user-program/crt0.s -o crt0.o
+	@$(CC) -m32 -ffreestanding -nostdlib -fno-pie -Iheader -Isrc -c src/user-program/clock.c -o clock.o
+	@$(CC) -m32 -ffreestanding -nostdlib -fno-pie -Iheader -Isrc -c src/user-program/command-shell.c -o command-shell.o
+	@$(CC) -m32 -ffreestanding -nostdlib -fno-pie -Iheader -Isrc -c src/stdlib/string.c -o string.o
+
+	@$(LD) -T src/user-program/user-linker.ld -m elf_i386 --oformat=binary \
+		crt0.o clock.o command-shell.o string.o -o bin/clock
+	@echo "✔ Linked -> bin/clock (flat binary user program)"
+
+	@$(LD) -T src/user-program/user-linker.ld -m elf_i386 --oformat=elf32-i386 \
+		crt0.o clock.o command-shell.o string.o -o bin/clock_elf
+	@echo "✔ Linked -> bin/clock_elf (ELF32 debug version)"
+
+	@size --target=binary bin/clock
+	@rm -f *.o
+
+
 # ==== Insert shell ke dalam filesystem (EXT2)
 insert-shell: inserter user-shell disk
 	@echo "Inserting shell into root directory..."
 	@cd bin && ./inserter shell 2 disk.img
+	@echo "✔ Done writing image: bin/disk.img"
+
+insert-clock: inserter user-clock disk
+	@echo "Inserting clock into root directory..."
+	@cd bin && ./inserter clock 2 disk.img
 	@echo "✔ Done writing image: bin/disk.img"
 
 # ==== Disk image (otomatis dibuat jika belum ada)
@@ -151,8 +175,8 @@ clean:
 	@echo "Clean"
 
 # bikin ulang all the way
-ulang: clean disk user-shell insert-shell run
- 
+ulang: clean disk user-shell user-clock insert-shell insert-clock run
+
 # compile semua tpi disknya sama
-hantam: disk user-shell insert-shell run
+hantam: disk user-shell user-clock insert-shell insert-clock run
 

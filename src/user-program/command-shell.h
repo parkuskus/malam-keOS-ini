@@ -2,10 +2,17 @@
 #define COMMAND_SHELL_H
 
 #include <stdint.h>
+#include "header/filesystem/ext2.h"
 
 #define MAX_PATH_LEN 256
 
 void syscall(uint32_t eax, uint32_t ebx, uint32_t ecx, uint32_t edx);
+// CMOS syscall helper: read 6 bytes (sec,min,hour,day,month,year) into user buffer
+void syscall_read_cmos(void *buf);
+// Draw null-terminated text at absolute framebuffer location (row,col)
+void syscall_draw_text_at(const char *text, uint32_t row, uint32_t col);
+// Yield the CPU to scheduler (user wrapper)
+void syscall_yield(void);
 /* Updated syscall wrappers */
 int8_t syscall_read(struct EXT2DriverRequest *req);
 int8_t syscall_readdir(struct EXT2DriverRequest *req);

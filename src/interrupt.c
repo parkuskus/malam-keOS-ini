@@ -9,7 +9,16 @@
 #include "header/filesystem/ext2.h"
 #include "header/text/framebuffer.h"
 #include "header/driver/disk.h"
+#include "header/driver/cmos.h"
 #include "header/process/process.h"
+#include "header/process/scheduler.h"
+#include "header/memory/paging.h"
+
+/* Access global process list defined in process.c */
+extern struct ProcessControlBlock _process_list[PROCESS_COUNT_MAX];
+
+/* Kernel-only syscall handler prototype (internal to this translation unit) */
+static void syscall(struct InterruptFrame *frame);
 
 #ifndef USER_SPACE_LIMIT
 #define USER_SPACE_LIMIT 0x00400000U /* user region: 0x00000000 .. 0x003FFFFF (4 MiB) */
@@ -206,7 +215,7 @@ void main_interrupt_handler(struct InterruptFrame frame)
         
         // debug_print("[syscall handler hit]\n", 0x0E);
         // puts("HIIII", 5, 0xF);
-        syscall(frame);
+        syscall(&frame);
         break;
 
     default:
@@ -250,13 +259,13 @@ void print_uint32_hex(uint32_t val, uint8_t color) {
 }
 
 
-void syscall(struct InterruptFrame frame) {
+static void syscall(struct InterruptFrame *frame) {
    
-    switch (frame.cpu.general.eax) {
+    switch (frame->cpu.general.eax) {
         case 0: { /* read */
             struct EXT2DriverRequest *user_req = 
-                (struct EXT2DriverRequest *)frame.cpu.general.ebx;
-            int8_t *ret_ptr = (int8_t *)frame.cpu.general.ecx;
+                (struct EXT2DriverRequest *)frame->cpu.general.ebx;
+            int8_t *ret_ptr = (int8_t *)frame->cpu.general.ecx;
             
             struct EXT2DriverRequest kernel_req;
             char kernel_name_buf[256];  // No static!
@@ -313,8 +322,8 @@ void syscall(struct InterruptFrame frame) {
 
         case 1: { /* readdir */
             struct EXT2DriverRequest *user_req = 
-                (struct EXT2DriverRequest *)frame.cpu.general.ebx;
-            int8_t *ret_ptr = (int8_t *)frame.cpu.general.ecx;
+                (struct EXT2DriverRequest *)frame->cpu.general.ebx;
+            int8_t *ret_ptr = (int8_t *)frame->cpu.general.ecx;
             
             struct EXT2DriverRequest kernel_req;
             char kernel_name_buf[256];
@@ -391,8 +400,8 @@ void syscall(struct InterruptFrame frame) {
 
         case 2: { /* syscall_writefile */
             struct EXT2DriverRequest *user_req = 
-                (struct EXT2DriverRequest *)frame.cpu.general.ebx;
-            int8_t *ret_ptr = (int8_t *)frame.cpu.general.ecx;
+                (struct EXT2DriverRequest *)frame->cpu.general.ebx;
+            int8_t *ret_ptr = (int8_t *)frame->cpu.general.ecx;
             
             struct EXT2DriverRequest kernel_req;
             
@@ -458,10 +467,10 @@ void syscall(struct InterruptFrame frame) {
             break;
         }
 
-    case 3: { /* delete */
+        case 3: { /* delete */
         struct EXT2DriverRequest *user_req = 
-            (struct EXT2DriverRequest *)frame.cpu.general.ebx;
-        int8_t *ret_ptr = (int8_t *)frame.cpu.general.ecx;
+            (struct EXT2DriverRequest *)frame->cpu.general.ebx;
+        int8_t *ret_ptr = (int8_t *)frame->cpu.general.ecx;
         
         struct EXT2DriverRequest kernel_req;
         char kernel_name_buffer[256];
@@ -522,20 +531,20 @@ void syscall(struct InterruptFrame frame) {
     }
 
         case 4:
-            get_keyboard_buffer((char*) frame.cpu.general.ebx);
+            get_keyboard_buffer((char*) frame->cpu.general.ebx);
             break;
         case 5: { /* Text output putchar(): ebx = char value (low 8 bits), ecx = color */
             putchar(
-                (char)(frame.cpu.general.ebx),
-                frame.cpu.general.ecx
+                (char)(frame->cpu.general.ebx),
+                frame->cpu.general.ecx
             );
             break;
         }
         case 6:
             puts(
-                (char*) frame.cpu.general.ebx, 
-                frame.cpu.general.ecx, 
-                frame.cpu.general.edx
+                (char*) frame->cpu.general.ebx, 
+                frame->cpu.general.ecx, 
+                frame->cpu.general.edx
             ); // Assuming puts() exist in kernel
             break;
         case 7: 
@@ -547,5 +556,140 @@ void syscall(struct InterruptFrame frame) {
             fb_cursor_col = 0;
             framebuffer_set_cursor(0, 0);
             break;
+        case 9: { /* read CMOS time: ebx = user pointer to buffer */
+            struct CMOSDateTime tmp;
+            cmos_read_datetime(&tmp);
+            void *user_buf = (void*) frame->cpu.general.ebx;
+            // Copy to user space byte-by-byte (no complex validation)
+            uint8_t *dst = (uint8_t*) user_buf;
+            dst[0] = tmp.seconds;
+            dst[1] = tmp.minutes;
+            dst[2] = tmp.hours;
+            dst[3] = tmp.day;
+            dst[4] = tmp.month;
+            dst[5] = tmp.year;
+            break; }
+        case 14: { /* draw text at absolute position: ebx=user ptr, ecx=row, edx=col */
+            char kernel_text[128];
+            void *user_ptr = (void*) frame->cpu.general.ebx;
+            uint32_t row = frame->cpu.general.ecx;
+            uint32_t col = frame->cpu.general.edx;
+
+            // Validate and copy from user (ensure length < 127)
+            if (!copy_from_user(kernel_text, user_ptr, 127)) break;
+            kernel_text[127] = '\0';
+
+            // Ensure string is null-terminated within copied bytes
+            kernel_text[127] = '\0';
+
+            // Draw each character sequentially
+            for (uint32_t i = 0; kernel_text[i] && col < 80; i++, col++) {
+                framebuffer_write((uint8_t)row, (uint8_t)col, kernel_text[i], 0x0F, 0x00);
+            }
+            break; }
+        case 15: { /* yield: save context and switch to next process */
+            // Convert interrupt frame to Context and save it
+            struct Context ctx = interrupt_frame_to_context_ptr(frame);
+            scheduler_save_context_to_current_running_pcb(ctx);
+            // Switch to next process (does not return)
+            scheduler_switch_to_next_process();
+            break; }
+        case 10: { // syscall exit
+            // EBX may contain exit code (ignored for now)
+            // Find current running process and destroy it, then schedule next
+            struct ProcessControlBlock *cur = process_get_current_running_pcb_pointer();
+            if (cur != NULL) {
+                uint32_t pid = cur->metadata.pid;
+                // Switch to kernel page directory first to safely free user page directory
+                paging_use_page_directory(&_paging_kernel_page_directory);
+                // Destroy process resources (free its page directory, pages, PCB)
+                (void)process_destroy(pid);
+
+                // Try to respawn a shell if no other process exists
+                struct EXT2DriverRequest shell_req = {
+                    .buf = (uint8_t*)0,
+                    .name = "shell",
+                    .name_len = 5,
+                    .parent_inode = 2,
+                    .buffer_size = 0x100000,
+                };
+                int32_t new_pid = process_create_user_process(shell_req);
+                if (new_pid >= 0) {
+                    // Optional: print info to framebuffer
+                    fb_puts(&fb_cursor_row, &fb_cursor_col, "[process] respawned shell (PID=", 0x0A);
+                    fb_put_hex(&fb_cursor_row, &fb_cursor_col, new_pid, 0x0A);
+                    fb_puts(&fb_cursor_row, &fb_cursor_col, ")\n", 0x0A);
+                }
+            }
+            // Switch to next process (this function does not return)
+            scheduler_switch_to_next_process();
+            break; }
+        case 11: { /* create user process */
+            struct EXT2DriverRequest *user_req = (struct EXT2DriverRequest *)frame->cpu.general.ebx;
+            int32_t *ret_ptr = (int32_t *)frame->cpu.general.ecx;
+
+            struct EXT2DriverRequest kernel_req;
+            char kernel_name_buffer[256];
+
+            // Copy fields
+            kernel_req.parent_inode = user_req->parent_inode;
+            kernel_req.is_directory = user_req->is_directory;
+            kernel_req.buffer_size = user_req->buffer_size;
+            kernel_req.buf = user_req->buf;
+            kernel_req.name_len = user_req->name_len;
+
+            // Copy name string from user space
+            char *user_name_ptr = user_req->name;
+            for (uint32_t i = 0; i < kernel_req.name_len && i < 255; i++) {
+                kernel_name_buffer[i] = user_name_ptr[i];
+            }
+            kernel_name_buffer[kernel_req.name_len] = '\0';
+            kernel_req.name = kernel_name_buffer;
+
+            // Call process creation
+            int32_t pid = process_create_user_process(kernel_req);
+            if (ret_ptr) *ret_ptr = pid;
+            break; }
+
+        case 12: { /* kill process by pid */
+            uint32_t pid = (uint32_t)frame->cpu.general.ebx;
+            int8_t *ret_ptr = (int8_t *)frame->cpu.general.ecx;
+
+            bool ok = process_destroy(pid);
+            if (ret_ptr) *ret_ptr = ok ? 0 : -1;
+            break; }
+
+        case 13: { /* list processes */
+            void *user_buf = (void *)frame->cpu.general.ebx;
+            uint32_t buf_size = frame->cpu.general.ecx;
+            uint32_t *user_count_ptr = (uint32_t *)frame->cpu.general.edx;
+
+            // Build kernel-side process info array
+            struct {
+                uint32_t pid;
+                char name[PROCESS_NAME_LENGTH_MAX];
+            } kernel_proc_buf[PROCESS_COUNT_MAX];
+
+            uint32_t count = 0;
+            for (uint32_t i = 0; i < PROCESS_COUNT_MAX && count < PROCESS_COUNT_MAX; i++) {
+                if (_process_list[i].state != PROCESS_STATE_INACTIVE) {
+                    kernel_proc_buf[count].pid = _process_list[i].metadata.pid;
+                    // copy name (ensure null-terminated)
+                    for (int j = 0; j < PROCESS_NAME_LENGTH_MAX; j++) {
+                        kernel_proc_buf[count].name[j] = _process_list[i].metadata.process_name[j];
+                    }
+                    count++;
+                }
+            }
+
+            // Copy to user buffer (byte-by-byte)
+            uint8_t *src = (uint8_t *)kernel_proc_buf;
+            uint8_t *dst = (uint8_t *)user_buf;
+            uint32_t copy_size = (buf_size < sizeof(kernel_proc_buf)) ? buf_size : sizeof(kernel_proc_buf);
+            for (uint32_t i = 0; i < copy_size; i++) dst[i] = src[i];
+
+            // Write count back to user-space if pointer provided
+            if (user_count_ptr) *user_count_ptr = count;
+            break; }
     }
 }
