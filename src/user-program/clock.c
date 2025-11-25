@@ -15,8 +15,6 @@ int main(void) {
     syscall_read_cmos(&dt);
     uint8_t last = dt.seconds;
 
-    user_putln("starting clock loop...");
-
     while (1) {
         // Wait until seconds change; yield between reads so other processes run
         do {
@@ -26,8 +24,8 @@ int main(void) {
         last = dt.seconds;
         
         // Format HH:MM:SS
-        buf[0] = '0' + (dt.hours / 10);
-        buf[1] = '0' + (dt.hours % 10);
+        buf[0] = '0' + ((dt.hours + 7) / 10);
+        buf[1] = '0' + ((dt.hours + 7) % 10);
         buf[2] = ':';
         buf[3] = '0' + (dt.minutes / 10);
         buf[4] = '0' + (dt.minutes % 10);
