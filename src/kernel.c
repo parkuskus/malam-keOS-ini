@@ -96,12 +96,8 @@ void kernel_setup(void)
     scheduler_init();
     fb_puts(&fb_cursor_row, &fb_cursor_col, "[scheduler] timer interrupt activated\n", 0x0B);
     
-    // Enable scheduler for context switching (Stage 2 test)
-    extern void scheduler_enable(void);
-    scheduler_enable();
-    fb_puts(&fb_cursor_row, &fb_cursor_col, "[scheduler] context switching enabled\n", 0x0B);
-    
     // 9) Switch to init process (does not return)
+    // NOTE: Scheduler will be enabled inside scheduler_switch_to_next_process()
     fb_puts(&fb_cursor_row, &fb_cursor_col, "[process] switching to init process...\n", 0x0E);
     
     extern void scheduler_switch_to_next_process(void);

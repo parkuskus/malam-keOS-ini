@@ -200,10 +200,16 @@ void main_interrupt_handler(struct InterruptFrame frame)
     {
     case PIC1_OFFSET + IRQ_TIMER: // usually 0x20
         pic_ack(IRQ_TIMER);
-        // Timer interrupt - scheduler preemption point
-        // For single-process test (4.2.3): scheduler enabled but no context switch needed
-        // Round Robin selects same process, so just return from interrupt naturally
-        // Hardware IRET will restore all state automatically
+        // Timer interrupt - preemptive scheduler
+        // Only do context switch if:
+        // 1. Scheduler is enabled
+        // 2. We're in user mode (CS has RPL=3)
+        // This prevents re-entrant context switching during syscalls
+        if (scheduler_is_enabled() && (frame.int_stack.cs & 0x3) == 0x3) {
+            struct Context ctx = interrupt_frame_to_context_ptr(&frame);
+            scheduler_save_context_to_current_running_pcb(ctx);
+            scheduler_switch_to_next_process();
+        }
         break;
 
     case PIC1_OFFSET + IRQ_KEYBOARD: // usually 0x21
@@ -216,6 +222,14 @@ void main_interrupt_handler(struct InterruptFrame frame)
         // debug_print("[syscall handler hit]\n", 0x0E);
         // puts("HIIII", 5, 0xF);
         syscall(&frame);
+        
+        // CRITICAL: Restore caller's page directory before IRET
+        // syscall() switches to kernel PD at the end, but we need to be in
+        // caller's PD when we return to user-space
+        struct ProcessControlBlock *current = process_get_current_running_pcb_pointer();
+        if (current && current->context.page_directory_virtual_addr) {
+            paging_use_page_directory(current->context.page_directory_virtual_addr);
+        }
         break;
 
     default:
@@ -260,6 +274,8 @@ void print_uint32_hex(uint32_t val, uint8_t color) {
 
 
 static void syscall(struct InterruptFrame *frame) {
+    // Note: Interrupts are already disabled during interrupt handler (EFLAGS.IF cleared by CPU)
+    // and will be restored by IRET. No need to explicitly cli/sti here.
    
     switch (frame->cpu.general.eax) {
         case 0: { /* read */
@@ -567,7 +583,17 @@ static void syscall(struct InterruptFrame *frame) {
             struct CMOSDateTime tmp;
             cmos_read_datetime(&tmp);
             void *user_buf = (void*) frame->cpu.general.ebx;
-            // Copy to user space byte-by-byte (no complex validation)
+            
+            // Get caller's page directory
+            struct ProcessControlBlock *caller_pcb = process_get_current_running_pcb_pointer();
+            struct PageDirectory *caller_pd = caller_pcb ? caller_pcb->context.page_directory_virtual_addr : NULL;
+
+            // Switch to caller's page directory to access user memory
+            if (caller_pd) {
+                paging_use_page_directory(caller_pd);
+            }
+
+            // Copy to user space byte-by-byte
             uint8_t *dst = (uint8_t*) user_buf;
             dst[0] = tmp.seconds;
             dst[1] = tmp.minutes;
@@ -575,6 +601,9 @@ static void syscall(struct InterruptFrame *frame) {
             dst[3] = tmp.day;
             dst[4] = tmp.month;
             dst[5] = tmp.year;
+
+            // Switch back to kernel page directory
+            paging_use_page_directory(&_paging_kernel_page_directory);
             break; }
         case 14: { /* draw text at absolute position: ebx=user ptr, ecx=row, edx=col */
             char kernel_text[128];
@@ -582,12 +611,24 @@ static void syscall(struct InterruptFrame *frame) {
             uint32_t row = frame->cpu.general.ecx;
             uint32_t col = frame->cpu.general.edx;
 
-            // Validate and copy from user (ensure length < 127)
-            if (!copy_from_user(kernel_text, user_ptr, 127)) break;
+            // Get caller's page directory
+            struct ProcessControlBlock *caller_pcb = process_get_current_running_pcb_pointer();
+            struct PageDirectory *caller_pd = caller_pcb ? caller_pcb->context.page_directory_virtual_addr : NULL;
+
+            // Switch to caller's page directory to access user memory
+            if (caller_pd) {
+                paging_use_page_directory(caller_pd);
+            }
+
+            // Directly copy from user space (no validation wrapper)
+            for (int i = 0; i < 127; i++) {
+                kernel_text[i] = ((char*)user_ptr)[i];
+                if (kernel_text[i] == '\0') break;
+            }
             kernel_text[127] = '\0';
 
-            // Ensure string is null-terminated within copied bytes
-            kernel_text[127] = '\0';
+            // Switch back to kernel page directory
+            paging_use_page_directory(&_paging_kernel_page_directory);
 
             // Draw each character sequentially
             for (uint32_t i = 0; kernel_text[i] && col < 80; i++, col++) {
@@ -654,20 +695,37 @@ static void syscall(struct InterruptFrame *frame) {
             kernel_name_buffer[kernel_req.name_len] = '\0';
             kernel_req.name = kernel_name_buffer;
 
+            // Strip leading '/' if present and set parent to root
+            if (kernel_req.name_len > 0 && kernel_name_buffer[0] == '/') {
+                kernel_req.parent_inode = FS_ROOT_INO;
+                // Shift name left by 1 to remove '/'
+                int new_len = 0;
+                for (int i = 1; i < kernel_req.name_len && i < 255; i++) {
+                    kernel_name_buffer[new_len++] = kernel_name_buffer[i];
+                }
+                kernel_name_buffer[new_len] = '\0';
+                kernel_req.name_len = new_len;
+            }
+
+            // Save caller's page directory BEFORE creating new process
+            struct ProcessControlBlock *caller_pcb = process_get_current_running_pcb_pointer();
+            struct PageDirectory *caller_pd = caller_pcb ? caller_pcb->context.page_directory_virtual_addr : NULL;
+
             // Call process creation
             int32_t pid = process_create_user_process(kernel_req);
-            if (ret_ptr) *ret_ptr = pid;
-
-            // Diagnostic: print create result to framebuffer
-            if (pid >= 0) {
-                fb_puts(&fb_cursor_row, &fb_cursor_col, "[create] PID=", 0x0A);
-                fb_put_hex(&fb_cursor_row, &fb_cursor_col, (uint32_t)pid, 0x0A);
-                fb_puts(&fb_cursor_row, &fb_cursor_col, "\n", 0x0A);
-            } else {
-                fb_puts(&fb_cursor_row, &fb_cursor_col, "[create] ERR=", 0x0C);
-                fb_put_hex(&fb_cursor_row, &fb_cursor_col, (uint32_t)pid, 0x0C);
-                fb_puts(&fb_cursor_row, &fb_cursor_col, "\n", 0x0C);
+            
+            // Switch to caller's PD to write return value to user-space
+            if (caller_pd) {
+                paging_use_page_directory(caller_pd);
             }
+            
+            // Write return value to user-space
+            if (ret_ptr) {
+                *ret_ptr = pid;
+            }
+            
+            // Switch back to kernel PD before returning
+            paging_use_page_directory(&_paging_kernel_page_directory);
 
             break; }
 
@@ -712,4 +770,5 @@ static void syscall(struct InterruptFrame *frame) {
             if (user_count_ptr) *user_count_ptr = count;
             break; }
     }
+    // Interrupts will be automatically re-enabled by IRET
 }

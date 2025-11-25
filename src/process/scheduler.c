@@ -87,8 +87,18 @@ void scheduler_save_context_to_current_running_pcb(struct Context ctx) {
     for (int i = 0; i < PROCESS_COUNT_MAX; i++) {
         if (_process_list[i].metadata.pid == current_running_pid && 
             _process_list[i].state == PROCESS_STATE_RUNNING) {
-            // Save context to this PCB
-            _process_list[i].context = ctx;
+            // Save context to this PCB BUT preserve the page-directory pointer
+            // (interrupt_frame_to_context_ptr sets page_directory_virtual_addr=NULL)
+            for (int r = 0; r < 8; r++) _process_list[i].context.cpu_register[r] = ctx.cpu_register[r];
+            _process_list[i].context.eip = ctx.eip;
+            _process_list[i].context.eflags = ctx.eflags;
+            /* CRITICAL: preserve existing page_directory_virtual_addr - do NOT overwrite with NULL */
+            _process_list[i].context.cs = ctx.cs;
+            _process_list[i].context.ds = ctx.ds;
+            _process_list[i].context.es = ctx.es;
+            _process_list[i].context.fs = ctx.fs;
+            _process_list[i].context.gs = ctx.gs;
+            _process_list[i].context.ss = ctx.ss;
             break;
         }
     }
@@ -177,6 +187,9 @@ static int32_t scheduler_round_robin(void) {
  */
 __attribute__((noreturn)) 
 void scheduler_switch_to_next_process(void) {
+    // CRITICAL: Disable interrupts during context switch to prevent re-entrancy
+    __asm__ volatile("cli");
+    
     // Step 1: Save current process state
     // Set current running process to READY (if it was RUNNING)
     for (int i = 0; i < PROCESS_COUNT_MAX; i++) {
@@ -189,6 +202,18 @@ void scheduler_switch_to_next_process(void) {
     // Step 2: Select next process
     // Use Round Robin algorithm to select next process
     int32_t next_process_index = scheduler_round_robin();
+    
+    // Debug
+    // extern uint8_t fb_cursor_row, fb_cursor_col;
+    // extern void fb_puts(uint8_t*, uint8_t*, const char*, uint8_t);
+    // extern void fb_put_hex(uint8_t*, uint8_t*, uint32_t, uint8_t);
+    // fb_puts(&fb_cursor_row, &fb_cursor_col, "[sched] next=", 0x0D);
+    // fb_put_hex(&fb_cursor_row, &fb_cursor_col, next_process_index, 0x0D);
+    // if (next_process_index >= 0) {
+    //     fb_puts(&fb_cursor_row, &fb_cursor_col, " PID=", 0x0D);
+    //     fb_put_hex(&fb_cursor_row, &fb_cursor_col, _process_list[next_process_index].metadata.pid, 0x0D);
+    // }
+    // fb_puts(&fb_cursor_row, &fb_cursor_col, "\n", 0x0D);
     
     if (next_process_index == -1) {
         // No process to run - halt system
@@ -214,6 +239,13 @@ void scheduler_switch_to_next_process(void) {
     #endif
     
     paging_use_page_directory(_process_list[next_process_index].context.page_directory_virtual_addr);
+    
+    // // Debug: show EIP and ESP before context switch
+    // fb_puts(&fb_cursor_row, &fb_cursor_col, "[sched] EIP=", 0x0D);
+    // fb_put_hex(&fb_cursor_row, &fb_cursor_col, _process_list[next_process_index].context.eip, 0x0D);
+    // fb_puts(&fb_cursor_row, &fb_cursor_col, " ESP=", 0x0D);
+    // fb_put_hex(&fb_cursor_row, &fb_cursor_col, _process_list[next_process_index].context.cpu_register[4], 0x0D);
+    // fb_puts(&fb_cursor_row, &fb_cursor_col, "\n", 0x0D);
     
     #ifdef DEBUG_CR3
     __asm__ volatile("mov %%cr3, %0" : "=r"(new_cr3));
@@ -261,6 +293,11 @@ void scheduler_switch_to_next_process(void) {
         }
     }
     #endif
+    
+    // Enable scheduler right before jumping to process
+    // Interrupts are still disabled (CLI at start of function)
+    // They will be re-enabled by IRET when restoring EFLAGS
+    scheduler_enabled = true;
     
     process_context_switch(_process_list[next_process_index].context);
 }
