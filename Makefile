@@ -226,7 +226,7 @@ clean:
 	@echo "Clean"
 
 # bikin ulang all the way
-ulang: clean disk user-shell user-clock user-speaker-test insert-shell insert-speaker-test insert-clock run
+ulang: clean disk user-shell user-clock user-music-player insert-shell insert-music-player insert-clock run
 
 # compile semua tpi disknya sama
 hantam: disk user-shell user-clock insert-shell insert-clock run

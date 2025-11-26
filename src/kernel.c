@@ -49,22 +49,22 @@ void kernel_setup(void)
     
     // Play startup melody (Windows XP-style chime)
     speaker_play(523);  // C5
-    for (volatile uint32_t i = 0; i < 100000000; i++);
+    for (volatile uint32_t i = 0; i < 130000000; i++);
     speaker_stop();
-    for (volatile uint32_t i = 0; i < 20000000; i++);
+    for (volatile uint32_t i = 0; i < 1000000; i++);
     
     speaker_play(659);  // E5
-    for (volatile uint32_t i = 0; i < 100000000; i++);
+    for (volatile uint32_t i = 0; i < 130000000; i++);
     speaker_stop();
-    for (volatile uint32_t i = 0; i < 20000000; i++);
+    for (volatile uint32_t i = 0; i < 1000000; i++);
     
     speaker_play(784);  // G5
-    for (volatile uint32_t i = 0; i < 100000000; i++);
+    for (volatile uint32_t i = 0; i < 130000000; i++);
     speaker_stop();
-    for (volatile uint32_t i = 0; i < 20000000; i++);
+    for (volatile uint32_t i = 0; i < 1000000; i++);
     
     speaker_play(1047); // C6
-    for (volatile uint32_t i = 0; i < 200000000; i++);
+    for (volatile uint32_t i = 0; i < 170000000; i++);
     speaker_stop();
     
     fb_puts(&fb_cursor_row, &fb_cursor_col, "[speaker] startup melody complete\n", 0x0A);

@@ -826,20 +826,53 @@ int builtin_exec(char **argv, int argc) {
         return -1;
     }
 
-    // Print PID - process runs in background
-    char numbuf[16];
-    int n = 0;
-    if (pid == 0) { numbuf[n++] = '0'; }
-    else {
-        int32_t v = pid;
-        char rev[16]; int rn = 0;
-        while (v > 0 && rn < (int)sizeof(rev)) { rev[rn++] = '0' + (v % 10); v /= 10; }
-        for (int i = rn - 1; i >= 0; i--) numbuf[n++] = rev[i];
+    // Check if this should run in foreground (interactive programs)
+    bool is_foreground = (strcmp_local(argv[1], "game") == 0 || 
+                          strcmp_local(argv[1], "music-player") == 0);
+
+    if (is_foreground) {
+        // Wait for process to exit
+        struct {
+            uint32_t pid;
+            char name[PROCESS_NAME_LENGTH_MAX];
+        } proc_buf[PROCESS_COUNT_MAX];
+        
+        bool child_running = true;
+        while (child_running) {
+            // Long delay before checking to give program extended CPU time
+            for (volatile uint32_t i = 0; i < 500000; i++);
+            
+            // Yield once after long delay
+            syscall_yield();
+            
+            // Check if child process still exists
+            uint32_t count = 0;
+            syscall_get_processes(proc_buf, sizeof(proc_buf), &count);
+            
+            child_running = false;
+            for (uint32_t i = 0; i < count; i++) {
+                if (proc_buf[i].pid == (uint32_t)pid) {
+                    child_running = true;
+                    break;
+                }
+            }
+        }
+    } else {
+        // Background mode: print PID and return immediately
+        char numbuf[16];
+        int n = 0;
+        if (pid == 0) { numbuf[n++] = '0'; }
+        else {
+            int32_t v = pid;
+            char rev[16]; int rn = 0;
+            while (v > 0 && rn < (int)sizeof(rev)) { rev[rn++] = '0' + (v % 10); v /= 10; }
+            for (int i = rn - 1; i >= 0; i--) numbuf[n++] = rev[i];
+        }
+        numbuf[n] = '\0';
+        syscall_puts("Started process PID=", 20, 0x0F);
+        syscall_puts(numbuf, strlen_local(numbuf), 0x0F);
+        syscall_puts("\n", 1, 0x0F);
     }
-    numbuf[n] = '\0';
-    syscall_puts("Started process PID=", 20, 0x0F);
-    syscall_puts(numbuf, strlen_local(numbuf), 0x0F);
-    syscall_puts("\n", 1, 0x0F);
     return 0;
 }
 

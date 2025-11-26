@@ -30,12 +30,17 @@
 #define E6  1319
 #define REST 0
 
-// Note durations (in ms)
-#define WHOLE 2400
-#define HALF 1200
-#define QUARTER 600
-#define EIGHTH 300
-#define SIXTEENTH 150
+// Note durations (arbitrary units for delay loops)
+// These values are passed to speaker_beep which multiplies by 10000 internally
+#define WHOLE 80000      // Much longer notes
+#define HALF 40000       
+#define QUARTER 20000     
+#define EIGHTH 10000      
+#define SIXTEENTH 5000   
+
+// Timing constants
+#define REST_MULTIPLIER 10000     // Multiplier for rest duration (matches speaker_beep internal)
+#define NOTE_GAP_DELAY 500000     // ~50ms gap between notes for smooth transitions
 
 struct Note {
     uint32_t freq;
@@ -132,13 +137,13 @@ void play_melody(struct Note *melody, const char *title) {
     for (int i = 0; melody[i].duration != 0; i++) {
         if (melody[i].freq == REST) {
             // Rest - just delay
-            for (volatile uint32_t j = 0; j < melody[i].duration * 10000; j++);
+            for (volatile uint32_t j = 0; j < melody[i].duration * REST_MULTIPLIER; j++);
         } else {
             syscall_speaker_beep(melody[i].freq, melody[i].duration);
         }
         
-        // Longer gap between notes for clearer separation
-        for (volatile uint32_t j = 0; j < 500000; j++);
+        // Gap between notes for clearer separation
+        for (volatile uint32_t j = 0; j < NOTE_GAP_DELAY; j++);
         
         // Check for 'q' to quit
         char c = syscall_getchar_nonblock();
