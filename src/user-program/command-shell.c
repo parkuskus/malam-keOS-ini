@@ -118,11 +118,16 @@ char syscall_getchar(void) {
     static int kb_len = 0;
     
     if (kb_index >= kb_len) {
+        // Clear and read buffer
+        for (int i = 0; i < 256; i++) kb_buffer[i] = '\0';
         syscall(4, (uint32_t)kb_buffer, 0, 0);
         kb_index = 0;
         kb_len = 0;
         while (kb_len < 256 && kb_buffer[kb_len] != '\0') kb_len++;
-        if (kb_len == 0) return '\0';
+        
+        if (kb_len == 0) {
+            return '\0'; // No input available
+        }
     }
     
     return kb_buffer[kb_index++];
@@ -141,6 +146,16 @@ int read_line(char *buf, int maxlen) {
     int i = 0;
     while (i < maxlen - 1) {
         char c = syscall_getchar();
+        
+        // No input available - delay in user mode
+        if (c == '\0') {
+            volatile uint32_t dummy = 0;
+            for (volatile uint32_t j = 0; j < 100000; j++) {
+                dummy += j;
+            }
+            continue;
+        }
+        
         if (c == '\r') continue;
         if (c == '\n') break;
         if (c == '\t') continue;  // Ignore tab for now

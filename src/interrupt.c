@@ -200,6 +200,7 @@ void main_interrupt_handler(struct InterruptFrame frame)
     {
     case PIC1_OFFSET + IRQ_TIMER: // usually 0x20
         pic_ack(IRQ_TIMER);
+        
         // Timer interrupt - preemptive scheduler
         // Only do context switch if:
         // 1. Scheduler is enabled
@@ -553,9 +554,29 @@ static void syscall(struct InterruptFrame *frame) {
         break;
     }
 
-        case 4:
-            get_keyboard_buffer((char*) frame->cpu.general.ebx);
+        case 4: { /* Non-blocking keyboard read: ebx = buffer pointer */
+            char *user_buf = (char*) frame->cpu.general.ebx;
+            struct ProcessControlBlock *caller_pcb = process_get_current_running_pcb_pointer();
+            struct PageDirectory *caller_pd = caller_pcb->context.page_directory_virtual_addr;
+            
+            /* Switch to caller's page directory to access user buffer */
+            paging_use_page_directory(caller_pd);
+            
+            /* Try to read one character - non-blocking */
+            char c;
+            if (keyboard_read_char(&c)) {
+                /* Character available - write it as a 2-byte string */
+                user_buf[0] = c;
+                user_buf[1] = '\0';
+            } else {
+                /* No character - return empty string */
+                user_buf[0] = '\0';
+            }
+            
+            /* Restore kernel page directory */
+            paging_use_page_directory(&_paging_kernel_page_directory);
             break;
+        }
         case 5: { /* Text output putchar(): ebx = char value (low 8 bits), ecx = color */
             putchar(
                 (char)(frame->cpu.general.ebx),

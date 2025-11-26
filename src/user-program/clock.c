@@ -16,26 +16,30 @@ int main(void) {
     uint8_t last = dt.seconds;
 
     while (1) {
-        // Wait until seconds change; yield between reads so other processes run
-        do {
-            syscall_read_cmos(&dt);
-            if (dt.seconds == last) syscall_yield();
-        } while (dt.seconds == last);
-        last = dt.seconds;
+        // Read CMOS
+        syscall_read_cmos(&dt);
         
-        // Format HH:MM:SS
-        buf[0] = '0' + ((dt.hours + 7) / 10);
-        buf[1] = '0' + ((dt.hours + 7) % 10);
-        buf[2] = ':';
-        buf[3] = '0' + (dt.minutes / 10);
-        buf[4] = '0' + (dt.minutes % 10);
-        buf[5] = ':';
-        buf[6] = '0' + (dt.seconds / 10);
-        buf[7] = '0' + (dt.seconds % 10);
-        buf[8] = '\0';
+        // Check if second changed
+        if (dt.seconds != last) {
+            last = dt.seconds;
+            
+            // Format HH:MM:SS
+            buf[0] = '0' + ((dt.hours + 7) / 10);
+            buf[1] = '0' + ((dt.hours + 7) % 10);
+            buf[2] = ':';
+            buf[3] = '0' + (dt.minutes / 10);
+            buf[4] = '0' + (dt.minutes % 10);
+            buf[5] = ':';
+            buf[6] = '0' + (dt.seconds / 10);
+            buf[7] = '0' + (dt.seconds % 10);
+            buf[8] = '\0';
 
-        // Draw at absolute position
-        syscall_draw_text_at(buf, row, col);
+            // Draw at absolute position
+            syscall_draw_text_at(buf, row, col);
+        }
+        
+        // Just yield - let the scheduler handle switching
+        syscall_yield();
     }
     return 0;
 }
