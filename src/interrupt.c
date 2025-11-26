@@ -10,6 +10,7 @@
 #include "header/text/framebuffer.h"
 #include "header/driver/disk.h"
 #include "header/driver/cmos.h"
+#include "header/driver/speaker.h"
 #include "header/process/process.h"
 #include "header/process/scheduler.h"
 #include "header/memory/paging.h"
@@ -662,6 +663,18 @@ static void syscall(struct InterruptFrame *frame) {
             scheduler_save_context_to_current_running_pcb(ctx);
             // Switch to next process (does not return)
             scheduler_switch_to_next_process();
+            break; }
+        case 16: { /* speaker_play: play tone at frequency */
+            uint32_t frequency = frame->cpu.general.ebx;
+            speaker_play(frequency);
+            break; }
+        case 17: { /* speaker_stop: stop sound */
+            speaker_stop();
+            break; }
+        case 18: { /* speaker_beep: play beep with duration */
+            uint32_t frequency = frame->cpu.general.ebx;
+            uint32_t duration_ms = frame->cpu.general.ecx;
+            speaker_beep(frequency, duration_ms);
             break; }
         case 10: { // syscall exit
             // EBX may contain exit code (ignored for now)

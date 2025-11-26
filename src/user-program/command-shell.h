@@ -20,9 +20,15 @@ int8_t syscall_writefile(struct EXT2DriverRequest *req);
 int8_t syscall_delete(struct EXT2DriverRequest *req);
 void syscall_get_keyboard_buffer(char *buf);
 char syscall_getchar(void);
+char syscall_getchar_nonblock(void);
 void syscall_putchar(char c, uint32_t color);
 void syscall_puts(const char *s, uint32_t len, uint32_t color);
 void syscall_clear_screen(void);
+
+/* Speaker syscalls */
+void syscall_speaker_play(uint32_t frequency);
+void syscall_speaker_stop(void);
+void syscall_speaker_beep(uint32_t frequency, uint32_t duration_ms);
 
 /* ======== User I/O utilities ======== */
 void user_puts(const char *s);

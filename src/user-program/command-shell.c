@@ -112,6 +112,18 @@ void syscall_clear_screen(void) {
     syscall(8, 0, 0, 0);
 }
 
+void syscall_speaker_play(uint32_t frequency) {
+    syscall(16, frequency, 0, 0);
+}
+
+void syscall_speaker_stop(void) {
+    syscall(17, 0, 0, 0);
+}
+
+void syscall_speaker_beep(uint32_t frequency, uint32_t duration_ms) {
+    syscall(18, frequency, duration_ms, 0);
+}
+
 char syscall_getchar(void) {
     static char kb_buffer[256];
     static int kb_index = 0;
@@ -133,6 +145,22 @@ char syscall_getchar(void) {
     return kb_buffer[kb_index++];
 }
 
+char syscall_getchar_nonblock(void) {
+    static char kb_buffer[256];
+    
+    // Clear and read buffer
+    for (int i = 0; i < 256; i++) kb_buffer[i] = '\0';
+    syscall(4, (uint32_t)kb_buffer, 0, 0);
+    
+    // Return first character or '\0' if no input
+    return kb_buffer[0];
+}
+
+void syscall_draw_char_at(char c, uint32_t row, uint32_t col, uint32_t color) {
+    // Syscall 16: Draw single character at position
+    syscall(16, (uint32_t)(unsigned char)c, (row << 16) | col, color);
+}
+
 void user_puts(const char *s) {
     syscall_puts(s, strlen_local(s), 0xF);
 }
@@ -147,12 +175,14 @@ int read_line(char *buf, int maxlen) {
     while (i < maxlen - 1) {
         char c = syscall_getchar();
         
-        // No input available - delay in user mode
+        // No input available - yield to other processes
         if (c == '\0') {
+            syscall_yield();  // Give CPU to game
             volatile uint32_t dummy = 0;
-            for (volatile uint32_t j = 0; j < 100000; j++) {
+            for (volatile uint32_t j = 0; j < 500000; j++) {  // Longer delay
                 dummy += j;
             }
+            syscall_yield();  // Yield again
             continue;
         }
         
@@ -796,7 +826,7 @@ int builtin_exec(char **argv, int argc) {
         return -1;
     }
 
-    // Print PID
+    // Print PID - process runs in background
     char numbuf[16];
     int n = 0;
     if (pid == 0) { numbuf[n++] = '0'; }
@@ -807,7 +837,7 @@ int builtin_exec(char **argv, int argc) {
         for (int i = rn - 1; i >= 0; i--) numbuf[n++] = rev[i];
     }
     numbuf[n] = '\0';
-    syscall_puts("Started process PID=", 22, 0x0F);
+    syscall_puts("Started process PID=", 20, 0x0F);
     syscall_puts(numbuf, strlen_local(numbuf), 0x0F);
     syscall_puts("\n", 1, 0x0F);
     return 0;
