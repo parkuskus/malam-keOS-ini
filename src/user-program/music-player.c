@@ -32,15 +32,15 @@
 
 // Note durations (arbitrary units for delay loops)
 // These values are passed to speaker_beep which multiplies by 10000 internally
-#define WHOLE 80000      // Much longer notes
-#define HALF 40000       
-#define QUARTER 20000     
-#define EIGHTH 10000      
-#define SIXTEENTH 5000   
+#define WHOLE 20000      // Much longer notes
+#define HALF 10000       
+#define QUARTER 5000     
+#define EIGHTH 2500      
+#define SIXTEENTH 1250   
 
 // Timing constants
-#define REST_MULTIPLIER 10000     // Multiplier for rest duration (matches speaker_beep internal)
-#define NOTE_GAP_DELAY 500000     // ~50ms gap between notes for smooth transitions
+#define REST_MULTIPLIER 1500     // Multiplier for rest duration (matches speaker_beep internal)
+#define NOTE_GAP_DELAY 30000    // ~50ms gap between notes for smooth transitions
 
 struct Note {
     uint32_t freq;
