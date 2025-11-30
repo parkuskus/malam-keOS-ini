@@ -6,8 +6,8 @@ int main(void) {
     struct CMOSDateTime dt;
     char buf[32];
 
-    // Determine where to print (bottom right)
-    const uint32_t row = 24; // last text row (0-based)
+    // Determine where to print (top right)
+    const uint32_t row = 0; // first text row (0-based)
     const uint32_t len = 8; // HH:MM:SS
     const uint32_t col = 80 - len;
 

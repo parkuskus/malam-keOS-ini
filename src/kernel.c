@@ -44,8 +44,8 @@ void kernel_setup(void)
     fb_scrollback_init();
     framebuffer_set_cursor(0, 0);
     
-    fb_puts(&fb_cursor_row, &fb_cursor_col, "malam_keOS_ini - kernel online\n", 0x0F);
-    fb_puts(&fb_cursor_row, &fb_cursor_col, "[kbd] init OK\n", 0x0A);
+    // fb_puts(&fb_cursor_row, &fb_cursor_col, "malam_keOS_ini - kernel online\n", 0x0F);
+    // fb_puts(&fb_cursor_row, &fb_cursor_col, "[kbd] init OK\n", 0x0A);
     
     // Play startup melody (Windows XP-style chime)
     speaker_play(523);  // C5
@@ -67,7 +67,7 @@ void kernel_setup(void)
     for (volatile uint32_t i = 0; i < 140000000; i++);
     speaker_stop();
     
-    fb_puts(&fb_cursor_row, &fb_cursor_col, "[speaker] startup melody complete\n", 0x0A);
+    // fb_puts(&fb_cursor_row, &fb_cursor_col, "[speaker] startup melody complete\n", 0x0A);
     
 
     // 5) Initialize filesystem
@@ -75,15 +75,16 @@ void kernel_setup(void)
     const uint32_t FS_TOTAL_INODES = 1024u;
     if (ext2_mount())
     {
-        fb_puts(&fb_cursor_row, &fb_cursor_col, "[fs] mount OK\n", 0x0A);
+        // fb_puts(&fb_cursor_row, &fb_cursor_col, "[fs] mount OK\n", 0x0A);
     }
     else
     {
-        fb_puts(&fb_cursor_row, &fb_cursor_col, "[fs] mount not found, formatting...\n", 0x0E);
-        if (initialize_filesystem_ext2(FS_TOTAL_BLOCKS, FS_TOTAL_INODES))
-            fb_puts(&fb_cursor_row, &fb_cursor_col, "[fs] format + mount OK\n", 0x0A);
-        else
-            fb_puts(&fb_cursor_row, &fb_cursor_col, "[fs] ERROR init\n", 0x0C);
+        // fb_puts(&fb_cursor_row, &fb_cursor_col, "[fs] mount not found, formatting...\n", 0x0E);
+        // if (initialize_filesystem_ext2(FS_TOTAL_BLOCKS, FS_TOTAL_INODES))
+        initialize_filesystem_ext2(FS_TOTAL_BLOCKS, FS_TOTAL_INODES);
+        //     fb_puts(&fb_cursor_row, &fb_cursor_col, "[fs] format + mount OK\n", 0x0A);
+        // else
+        //     fb_puts(&fb_cursor_row, &fb_cursor_col, "[fs] ERROR init\n", 0x0C);
     }
     
     // 6) Setup TSS
@@ -91,7 +92,7 @@ void kernel_setup(void)
     set_tss_register();
     
     // 7) Write shell into memory - create init process (Process 0)
-    fb_puts(&fb_cursor_row, &fb_cursor_col, "[process] creating init process (shell)...\n", 0x0E);
+    // fb_puts(&fb_cursor_row, &fb_cursor_col, "[process] creating init process (shell)...\n", 0x0E);
     
     struct EXT2DriverRequest request = {
         .buf = (uint8_t*) 0,
@@ -114,18 +115,18 @@ void kernel_setup(void)
         while (1) __asm__ volatile("hlt");
     }
     
-    fb_puts(&fb_cursor_row, &fb_cursor_col, "[process] init process created (PID=", 0x0A);
-    fb_put_hex(&fb_cursor_row, &fb_cursor_col, init_pid, 0x0A);
-    fb_puts(&fb_cursor_row, &fb_cursor_col, ")\n", 0x0A);
+    // fb_puts(&fb_cursor_row, &fb_cursor_col, "[process] init process created (PID=", 0x0A);
+    // fb_put_hex(&fb_cursor_row, &fb_cursor_col, init_pid, 0x0A);
+    // fb_puts(&fb_cursor_row, &fb_cursor_col, ")\n", 0x0A);
     
     // 8) Initialize scheduler (activate timer interrupt)
     extern void scheduler_init(void);
     scheduler_init();
-    fb_puts(&fb_cursor_row, &fb_cursor_col, "[scheduler] timer interrupt activated\n", 0x0B);
+    // fb_puts(&fb_cursor_row, &fb_cursor_col, "[scheduler] timer interrupt activated\n", 0x0B);
     
     // 9) Switch to init process (does not return)
     // NOTE: Scheduler will be enabled inside scheduler_switch_to_next_process()
-    fb_puts(&fb_cursor_row, &fb_cursor_col, "[process] switching to init process...\n", 0x0E);
+    // fb_puts(&fb_cursor_row, &fb_cursor_col, "[process] switching to init process...\n", 0x0E);
     
     extern void scheduler_switch_to_next_process(void);
     scheduler_switch_to_next_process();

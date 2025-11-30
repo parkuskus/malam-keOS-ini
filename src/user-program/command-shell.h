@@ -23,6 +23,8 @@ char syscall_getchar(void);
 char syscall_getchar_nonblock(void);
 void syscall_putchar(char c, uint32_t color);
 void syscall_puts(const char *s, uint32_t len, uint32_t color);
+void syscall_puts_bg(const char *s, uint32_t len, uint32_t fg_color, uint32_t bg_color);
+void syscall_puts_slow(const char *s, uint32_t len, uint32_t color);
 void syscall_clear_screen(void);
 
 /* Speaker syscalls */
@@ -32,7 +34,9 @@ void syscall_speaker_beep(uint32_t frequency, uint32_t duration_ms);
 
 /* ======== User I/O utilities ======== */
 void user_puts(const char *s);
+void user_puts_color(const char *s, uint8_t color);
 void user_putln(const char *s);
+void println_color(const char *s, uint8_t color);
 
 int strcmp_local(const char *a, const char *b);
 

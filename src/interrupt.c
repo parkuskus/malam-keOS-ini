@@ -676,6 +676,14 @@ static void syscall(struct InterruptFrame *frame) {
             uint32_t duration_ms = frame->cpu.general.ecx;
             speaker_beep(frequency, duration_ms);
             break; }
+        case 19: { /* puts_bg: print string with background color */
+            puts_bg(
+                (char*) frame->cpu.general.ebx,     // string
+                frame->cpu.general.ecx,              // length
+                frame->cpu.general.edx & 0xFF,       // fg_color (low byte)
+                (frame->cpu.general.edx >> 8) & 0xFF // bg_color (high byte)
+            );
+            break; }
         case 10: { // syscall exit
             // EBX may contain exit code (ignored for now)
             // Find current running process and destroy it, then schedule next
