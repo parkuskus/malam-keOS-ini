@@ -251,7 +251,7 @@ static void make_path(const char *name, char *out) {
 }
 
 int builtin_ls(char **argv, int argc) {
-    struct Ext2DirEntry entries[16];
+    struct Ext2DirEntry entries[96];  // Max: 12 blocks × 8 entries/block
     static char name_buf[256];
     
     int len = strlen_local(cwd);
@@ -266,12 +266,15 @@ int builtin_ls(char **argv, int argc) {
     };
 
     int8_t ret = syscall_readdir(&req);
-    if (ret != 0) {
+    if (ret == 2) {
+        println("ls: directory too large for buffer");
+        return -1;
+    } else if (ret != 0) {
         println("ls: failed to read directory");
         return -1;
     }
 
-    for (int i = 0; i < 16; i++) {
+    for (int i = 0; i < 96; i++) {
         if (entries[i].inode != 0) {
             for (int j = 0; j < entries[i].name_len; j++) {
                 syscall_putchar(entries[i].name[j], 0x0F);
@@ -318,7 +321,7 @@ int builtin_cd(char **argv, int argc) {
     char path[MAX_PATH_LEN];
     make_path(argv[1], path);
 
-    struct Ext2DirEntry entries[4];
+    struct Ext2DirEntry entries[96];  // Max: 12 blocks × 8 entries/block
     static char name_buf[256];
     
     int len = strlen_local(path);
@@ -580,7 +583,7 @@ static void find_recursive(const char *dir_path, const char *target, int target_
     for (int i = 0; i < len && i < 255; i++)
         name_buf[i] = dir_path[i];
 
-    struct Ext2DirEntry entries[32];
+    struct Ext2DirEntry entries[96];  // Max: 12 blocks × 8 entries/block
     struct EXT2DriverRequest req = {
         .name = name_buf,
         .name_len = len,
@@ -589,13 +592,13 @@ static void find_recursive(const char *dir_path, const char *target, int target_
     };
 
     // Zero buffer
-    for (int i = 0; i < 32; i++)
+    for (int i = 0; i < 96; i++)
         entries[i].inode = 0;
 
     int8_t ret = syscall_readdir(&req);
     if (ret != 0) return;
 
-    for (int i = 0; i < 32; i++) {
+    for (int i = 0; i < 96; i++) {
         if (entries[i].inode == 0) continue;
         
         // Skip . and ..

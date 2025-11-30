@@ -335,6 +335,12 @@ void putchar(char c, uint8_t color) {
     if (c == '\n') {
         fb_cursor_row++;
         fb_cursor_col = 0;
+        
+        // Scroll by 2 when we're on row 23, to make room for output + prompt
+        if (fb_cursor_row >= MAX_USABLE_ROW) {
+            fb_scroll_up(2);
+            fb_cursor_row -= 2;
+        }
     } else if (c == '\b') {
         if (fb_cursor_col > 0) {
             fb_cursor_col--;
@@ -357,9 +363,9 @@ void putchar(char c, uint8_t color) {
         }
     }
     
-    // Scroll if we've reached row 24 (reserved for clock)
-    if (fb_cursor_row >= VGA_ROWS - 1) {
-        fb_scroll_up(1);
+    // Safety: scroll if somehow we exceeded the max row (shouldn't happen with newline check above)
+    if (fb_cursor_row > MAX_USABLE_ROW) {
+        fb_scroll_up(fb_cursor_row - MAX_USABLE_ROW);
         fb_cursor_row = MAX_USABLE_ROW;
     }
     
