@@ -1,6 +1,7 @@
 // command-shell.c
 #include "header/filesystem/ext2.h"
 #include "command-shell.h"
+#include "header/process/process.h"
 #include <stdbool.h>
 #include <stdint.h>
 #include <stddef.h>
@@ -25,6 +26,17 @@ void syscall(uint32_t eax, uint32_t ebx, uint32_t ecx, uint32_t edx) {
     __asm__ volatile("mov %0, %%edx" : : "r"(edx));
     __asm__ volatile("mov %0, %%eax" : : "r"(eax));
     __asm__ volatile("int $0x30");
+}
+void syscall_read_cmos(void *buf) {
+    syscall(9, (uint32_t)buf, 0, 0);
+}
+
+void syscall_draw_text_at(const char *text, uint32_t row, uint32_t col) {
+    syscall(14, (uint32_t)text, row, col);
+}
+
+void syscall_yield(void) {
+    syscall(15, 0, 0, 0);
 }
 
 char cwd[MAX_PATH_LEN] = "/";
@@ -53,6 +65,27 @@ int8_t syscall_delete(struct EXT2DriverRequest *req) {
     return ret;
 }
 
+/* Exit syscall wrapper */
+void syscall_exit(int exit_code) {
+    syscall(10, (uint32_t)exit_code, 0, 0);
+}
+
+int32_t syscall_create_process(struct EXT2DriverRequest *req) {
+    int32_t ret = -1;
+    syscall(11, (uint32_t)req, (uint32_t)&ret, 0);
+    return ret;
+}
+
+int8_t syscall_kill(uint32_t pid) {
+    int8_t ret = -1;
+    syscall(12, pid, (uint32_t)&ret, 0);
+    return ret;
+}
+
+void syscall_get_processes(void *buf, uint32_t buf_size, uint32_t *out_count) {
+    syscall(13, (uint32_t)buf, buf_size, (uint32_t)out_count);
+}
+
 void syscall_putchar(char c, uint32_t color) {
     if (pipeline_capture_mode) {
         // Capture to buffer instead of screen
@@ -79,20 +112,53 @@ void syscall_clear_screen(void) {
     syscall(8, 0, 0, 0);
 }
 
+void syscall_speaker_play(uint32_t frequency) {
+    syscall(16, frequency, 0, 0);
+}
+
+void syscall_speaker_stop(void) {
+    syscall(17, 0, 0, 0);
+}
+
+void syscall_speaker_beep(uint32_t frequency, uint32_t duration_ms) {
+    syscall(18, frequency, duration_ms, 0);
+}
+
 char syscall_getchar(void) {
     static char kb_buffer[256];
     static int kb_index = 0;
     static int kb_len = 0;
     
     if (kb_index >= kb_len) {
+        // Clear and read buffer
+        for (int i = 0; i < 256; i++) kb_buffer[i] = '\0';
         syscall(4, (uint32_t)kb_buffer, 0, 0);
         kb_index = 0;
         kb_len = 0;
         while (kb_len < 256 && kb_buffer[kb_len] != '\0') kb_len++;
-        if (kb_len == 0) return '\0';
+        
+        if (kb_len == 0) {
+            return '\0'; // No input available
+        }
     }
     
     return kb_buffer[kb_index++];
+}
+
+char syscall_getchar_nonblock(void) {
+    static char kb_buffer[256];
+    
+    // Clear and read buffer
+    for (int i = 0; i < 256; i++) kb_buffer[i] = '\0';
+    syscall(4, (uint32_t)kb_buffer, 0, 0);
+    
+    // Return first character or '\0' if no input
+    return kb_buffer[0];
+}
+
+void syscall_draw_char_at(char c, uint32_t row, uint32_t col, uint32_t color) {
+    // Syscall 16: Draw single character at position
+    syscall(16, (uint32_t)(unsigned char)c, (row << 16) | col, color);
 }
 
 void user_puts(const char *s) {
@@ -108,6 +174,18 @@ int read_line(char *buf, int maxlen) {
     int i = 0;
     while (i < maxlen - 1) {
         char c = syscall_getchar();
+        
+        // No input available - yield to other processes
+        if (c == '\0') {
+            syscall_yield();  // Give CPU to game
+            volatile uint32_t dummy = 0;
+            for (volatile uint32_t j = 0; j < 500000; j++) {  // Longer delay
+                dummy += j;
+            }
+            syscall_yield();  // Yield again
+            continue;
+        }
+        
         if (c == '\r') continue;
         if (c == '\n') break;
         if (c == '\t') continue;  // Ignore tab for now
@@ -606,6 +684,24 @@ int builtin_clear(char **argv, int argc) {
     return 0;
 }
 
+int builtin_exit(char **argv, int argc) {
+    int code = 0;
+    if (argc >= 2) {
+        // simple atoi implementation
+        char *s = argv[1];
+        int sign = 1;
+        if (*s == '-') { sign = -1; s++; }
+        int v = 0;
+        while (*s) {
+            if (*s >= '0' && *s <= '9') { v = v * 10 + (*s - '0'); s++; }
+            else break;
+        }
+        code = v * sign;
+    }
+    syscall_exit(code);
+    return 0; /* not reached */
+}
+
 int builtin_grep(char **argv, int argc) {
     if (argc < 2) {
         println("Usage: grep <pattern> [file]");
@@ -703,6 +799,136 @@ int builtin_grep(char **argv, int argc) {
     return 0;
 }
 
+int builtin_exec(char **argv, int argc) {
+    if (argc < 2) {
+        println("Usage: exec <path>");
+        return -1;
+    }
+
+    char path[MAX_PATH_LEN];
+    make_path(argv[1], path);
+
+    static char name_buf[256];
+    int len = strlen_local(path);
+    for (int i = 0; i < len && i < 255; i++) name_buf[i] = path[i];
+
+    struct EXT2DriverRequest req = {
+        .name = name_buf,
+        .name_len = len,
+        .parent_inode = FS_ROOT_INO,
+        .buffer_size = 0x100000,
+        .buf = (uint8_t*)0,
+    };
+
+    int32_t pid = syscall_create_process(&req);
+    if (pid < 0) {
+        println("exec: failed to create process");
+        return -1;
+    }
+
+    // Check if this should run in foreground (interactive programs)
+    bool is_foreground = (strcmp_local(argv[1], "game") == 0 || 
+                          strcmp_local(argv[1], "music-player") == 0);
+
+    if (is_foreground) {
+        // Wait for process to exit
+        struct {
+            uint32_t pid;
+            char name[PROCESS_NAME_LENGTH_MAX];
+        } proc_buf[PROCESS_COUNT_MAX];
+        
+        bool child_running = true;
+        while (child_running) {
+            // Long delay before checking to give program extended CPU time
+            for (volatile uint32_t i = 0; i < 500000; i++);
+            
+            // Yield once after long delay
+            syscall_yield();
+            
+            // Check if child process still exists
+            uint32_t count = 0;
+            syscall_get_processes(proc_buf, sizeof(proc_buf), &count);
+            
+            child_running = false;
+            for (uint32_t i = 0; i < count; i++) {
+                if (proc_buf[i].pid == (uint32_t)pid) {
+                    child_running = true;
+                    break;
+                }
+            }
+        }
+    } else {
+        // Background mode: print PID and return immediately
+        char numbuf[16];
+        int n = 0;
+        if (pid == 0) { numbuf[n++] = '0'; }
+        else {
+            int32_t v = pid;
+            char rev[16]; int rn = 0;
+            while (v > 0 && rn < (int)sizeof(rev)) { rev[rn++] = '0' + (v % 10); v /= 10; }
+            for (int i = rn - 1; i >= 0; i--) numbuf[n++] = rev[i];
+        }
+        numbuf[n] = '\0';
+        syscall_puts("Started process PID=", 20, 0x0F);
+        syscall_puts(numbuf, strlen_local(numbuf), 0x0F);
+        syscall_puts("\n", 1, 0x0F);
+    }
+    return 0;
+}
+
+int builtin_ps(char **argv, int argc) {
+    struct {
+        uint32_t pid;
+        char name[PROCESS_NAME_LENGTH_MAX];
+    } user_buf[PROCESS_COUNT_MAX];
+
+    uint32_t count = 0;
+    syscall_get_processes(user_buf, sizeof(user_buf), &count);
+
+    syscall_puts("PID\tNAME\n", 9, 0x0F);
+    for (uint32_t i = 0; i < count; i++) {
+        // pid -> string
+        char pidbuf[16]; int n = 0;
+        uint32_t v = user_buf[i].pid;
+        if (v == 0) { pidbuf[n++] = '0'; }
+        else {
+            char rev[16]; int rn = 0;
+            while (v > 0 && rn < (int)sizeof(rev)) { rev[rn++] = '0' + (v % 10); v /= 10; }
+            for (int j = rn - 1; j >= 0; j--) pidbuf[n++] = rev[j];
+        }
+        pidbuf[n] = '\0';
+
+        syscall_puts(pidbuf, strlen_local(pidbuf), 0x0F);
+        syscall_puts("\t", 1, 0x0F);
+        syscall_puts(user_buf[i].name, strlen_local(user_buf[i].name), 0x0F);
+        syscall_puts("\n", 1, 0x0F);
+    }
+    return 0;
+}
+
+int builtin_kill(char **argv, int argc) {
+    if (argc < 2) {
+        println("Usage: kill <pid>");
+        return -1;
+    }
+
+    // parse pid (simple atoi)
+    char *s = argv[1];
+    int sign = 1;
+    if (*s == '-') { sign = -1; s++; }
+    int v = 0;
+    while (*s) {
+        if (*s >= '0' && *s <= '9') { v = v * 10 + (*s - '0'); s++; }
+        else break;
+    }
+    int32_t pid = v * sign;
+
+    int8_t res = syscall_kill((uint32_t)pid);
+    if (res == 0) println("kill: success");
+    else println("kill: failed");
+    return (res == 0) ? 0 : -1;
+}
+
 
 int run_command(char **argv, int argc) {
     if (argc == 0) return 0;
@@ -713,12 +939,24 @@ int run_command(char **argv, int argc) {
     if (strcmp_local(argv[0], "cat") == 0) return builtin_cat(argv, argc);
     if (strcmp_local(argv[0], "mkdir") == 0) return builtin_mkdir(argv, argc);
     if (strcmp_local(argv[0], "rm") == 0) return builtin_rm(argv, argc);
+    if (strcmp_local(argv[0], "exit") == 0) return builtin_exit(argv, argc);
+    if (strcmp_local(argv[0], "quit") == 0) return builtin_exit(argv, argc);
+    if (strcmp_local(argv[0], "exec") == 0) return builtin_exec(argv, argc);
+    if (strcmp_local(argv[0], "ps") == 0) return builtin_ps(argv, argc);
+    if (strcmp_local(argv[0], "kill") == 0) return builtin_kill(argv, argc);
     if (strcmp_local(argv[0], "echo") == 0) return builtin_echo(argv, argc);
     if (strcmp_local(argv[0], "cp") == 0) return builtin_cp(argv, argc);
     if (strcmp_local(argv[0], "mv") == 0) return builtin_mv(argv, argc);
     if (strcmp_local(argv[0], "find") == 0) return builtin_find(argv, argc);
     if (strcmp_local(argv[0], "grep") == 0) return builtin_grep(argv, argc);
     if (strcmp_local(argv[0], "clear") == 0) return builtin_clear(argv, argc);
+    if (strcmp_local(argv[0], "clock") == 0) {
+        /* Convenience: running `clock` behaves like `exec clock` */
+        char *exec_argv[2];
+        exec_argv[0] = "exec";
+        exec_argv[1] = argv[0];
+        return builtin_exec(exec_argv, 2);
+    }
     
     if (strcmp_local(argv[0], "exit") == 0) {
         println("bye!");

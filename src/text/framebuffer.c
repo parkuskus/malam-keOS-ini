@@ -63,21 +63,32 @@ void fb_scroll_up(uint8_t lines)
 
     volatile uint16_t *vram = VGA_ADDR;
     
+    // Save clock row (row 24) before scrolling
+    uint16_t clock_row[VGA_COLS];
+    for (uint32_t col = 0; col < VGA_COLS; col++) {
+        clock_row[col] = vram[24 * VGA_COLS + col];
+    }
+    
     // Save each line being scrolled off to scrollback buffer
     for (uint8_t line = 0; line < lines; line++) {
         // Save top line to scrollback before it gets scrolled off
         fb_save_row_to_buffer(0);
         
-        // Shift screen content up by one line
-        for (uint32_t i = 0; i < (VGA_ROWS - 1) * VGA_COLS; i++) {
+        // Shift screen content up by one line (only rows 0-23)
+        for (uint32_t i = 0; i < (VGA_ROWS - 2) * VGA_COLS; i++) {
             vram[i] = vram[i + VGA_COLS];
         }
         
-        // Clear bottom line
+        // Clear row 23 (the new bottom usable row)
         uint16_t blank = ((uint16_t)ATTR_DEFAULT << 8) | (uint8_t)' ';
-        for (uint32_t i = (VGA_ROWS - 1) * VGA_COLS; i < VGA_ROWS * VGA_COLS; i++) {
+        for (uint32_t i = (VGA_ROWS - 2) * VGA_COLS; i < (VGA_ROWS - 1) * VGA_COLS; i++) {
             vram[i] = blank;
         }
+    }
+    
+    // Restore clock row (row 24)
+    for (uint32_t col = 0; col < VGA_COLS; col++) {
+        vram[24 * VGA_COLS + col] = clock_row[col];
     }
     
     // Reset view to latest when new content is added
@@ -185,22 +196,33 @@ void fb_scrollback_init(void) {
 static void fb_scrollback_redraw(void) {
     volatile uint16_t *vram = VGA_ADDR;
     
+    // Save clock row (row 24) before redrawing
+    uint16_t clock_row[VGA_COLS];
+    for (uint32_t col = 0; col < VGA_COLS; col++) {
+        clock_row[col] = vram[24 * VGA_COLS + col];
+    }
+    
     // Calculate starting line in history
     // current_line points to next line to write
-    // view_offset = 0 means show latest 25 lines
+    // view_offset = 0 means show latest 24 lines (row 0-23)
     // view_offset = 5 means scroll back 5 lines
     
-    int32_t start_line = (int32_t)current_line - VGA_HEIGHT - (int32_t)view_offset;
+    int32_t start_line = (int32_t)current_line - (VGA_HEIGHT - 1) - (int32_t)view_offset;
     if (start_line < 0) start_line = 0;
     
-    // Draw VGA_HEIGHT lines from scrollback
-    for (uint32_t row = 0; row < VGA_HEIGHT; row++) {
+    // Draw VGA_HEIGHT-1 lines from scrollback (rows 0-23, excluding row 24)
+    for (uint32_t row = 0; row < VGA_HEIGHT - 1; row++) {
         uint32_t history_line = (start_line + row) % SCROLLBACK_LINES;
         
         for (uint32_t col = 0; col < VGA_WIDTH; col++) {
             uint16_t cell = scrollback_buffer[history_line * VGA_WIDTH + col];
             vram[row * VGA_WIDTH + col] = cell;
         }
+    }
+    
+    // Restore clock row (row 24)
+    for (uint32_t col = 0; col < VGA_COLS; col++) {
+        vram[24 * VGA_COLS + col] = clock_row[col];
     }
     
     // Show indicator if scrolled back
@@ -218,17 +240,17 @@ void fb_scrollback_scroll_up(void) {
     // If we're at live view (offset=0), save current screen to buffer first
     if (view_offset == 0) {
         volatile uint16_t *vram = VGA_ADDR;
-        // Save current screen content to scrollback buffer
-        for (uint32_t row = 0; row < VGA_HEIGHT; row++) {
-            uint32_t buf_line = (current_line - VGA_HEIGHT + row) % SCROLLBACK_LINES;
+        // Save current screen content to scrollback buffer (only rows 0-23)
+        for (uint32_t row = 0; row < VGA_HEIGHT - 1; row++) {
+            uint32_t buf_line = (current_line - (VGA_HEIGHT - 1) + row) % SCROLLBACK_LINES;
             for (uint32_t col = 0; col < VGA_WIDTH; col++) {
                 scrollback_buffer[buf_line * VGA_WIDTH + col] = vram[row * VGA_WIDTH + col];
             }
         }
     }
     
-    // Max scroll back is (current_line - VGA_HEIGHT)
-    uint32_t max_offset = current_line > VGA_HEIGHT ? current_line - VGA_HEIGHT : 0;
+    // Max scroll back is (current_line - (VGA_HEIGHT-1))
+    uint32_t max_offset = current_line > (VGA_HEIGHT - 1) ? current_line - (VGA_HEIGHT - 1) : 0;
     
     if (view_offset < max_offset) {
         view_offset += 1;  // Scroll 1 line at a time
@@ -307,6 +329,9 @@ void puts(const char* str, uint32_t len, uint8_t color) {
 }
 
 void putchar(char c, uint8_t color) {
+    // Reserve row 24 for clock - treat row 23 as the last usable row
+    const uint8_t MAX_USABLE_ROW = VGA_ROWS - 2; // Row 23 (0-indexed)
+    
     if (c == '\n') {
         fb_cursor_row++;
         fb_cursor_col = 0;
@@ -332,9 +357,10 @@ void putchar(char c, uint8_t color) {
         }
     }
     
-    if (fb_cursor_row >= VGA_ROWS) {
+    // Scroll if we've reached row 24 (reserved for clock)
+    if (fb_cursor_row >= VGA_ROWS - 1) {
         fb_scroll_up(1);
-        fb_cursor_row = VGA_ROWS - 1;
+        fb_cursor_row = MAX_USABLE_ROW;
     }
     
     framebuffer_set_cursor(fb_cursor_row, fb_cursor_col);

@@ -9,6 +9,7 @@
         "interrupt.h": "c",
         "paging.h": "c",
         "compare": "c",
-        "cstdint": "c"
+        "cstdint": "c",
+        "process.h": "c"
     },
 }

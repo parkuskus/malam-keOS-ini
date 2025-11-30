@@ -9,6 +9,7 @@
 #include "header/idt.h"
 #include "header/interrupt.h"
 #include "header/keyboard.h"
+#include "header/driver/speaker.h"
 #include "header/filesystem/ext2.h"
 #include "header/memory/paging.h"
 #include "header/process/process.h"
@@ -35,7 +36,10 @@ void kernel_setup(void)
     // 3) Activate keyboard interrupt
     keyboard_init();
     
-    // 4) Initialize framebuffer
+    // 4) Initialize speaker
+    speaker_init();
+
+    // 5) Initialize framebuffer
     framebuffer_clear();
     fb_scrollback_init();
     framebuffer_set_cursor(0, 0);
@@ -43,6 +47,29 @@ void kernel_setup(void)
     fb_puts(&fb_cursor_row, &fb_cursor_col, "malam_keOS_ini - kernel online\n", 0x0F);
     fb_puts(&fb_cursor_row, &fb_cursor_col, "[kbd] init OK\n", 0x0A);
     
+    // Play startup melody (Windows XP-style chime)
+    speaker_play(523);  // C5
+    for (volatile uint32_t i = 0; i < 100000000; i++);
+    speaker_stop();
+    for (volatile uint32_t i = 0; i < 500000; i++);
+    
+    speaker_play(659);  // E5
+    for (volatile uint32_t i = 0; i < 100000000; i++);
+    speaker_stop();
+    for (volatile uint32_t i = 0; i < 500000; i++);
+    
+    speaker_play(784);  // G5
+    for (volatile uint32_t i = 0; i < 100000000; i++);
+    speaker_stop();
+    for (volatile uint32_t i = 0; i < 500000; i++);
+    
+    speaker_play(1047); // C6
+    for (volatile uint32_t i = 0; i < 140000000; i++);
+    speaker_stop();
+    
+    fb_puts(&fb_cursor_row, &fb_cursor_col, "[speaker] startup melody complete\n", 0x0A);
+    
+
     // 5) Initialize filesystem
     const uint32_t FS_TOTAL_BLOCKS = 32768u; // 16MiB
     const uint32_t FS_TOTAL_INODES = 1024u;
@@ -96,13 +123,8 @@ void kernel_setup(void)
     scheduler_init();
     fb_puts(&fb_cursor_row, &fb_cursor_col, "[scheduler] timer interrupt activated\n", 0x0B);
     
-    // Enable scheduler for context switching
-    // Kernel interrupts will be ignored (checked in IRQ0 handler)
-    extern void scheduler_enable(void);
-    scheduler_enable();
-    fb_puts(&fb_cursor_row, &fb_cursor_col, "[scheduler] context switching enabled\n", 0x0B);
-    
     // 9) Switch to init process (does not return)
+    // NOTE: Scheduler will be enabled inside scheduler_switch_to_next_process()
     fb_puts(&fb_cursor_row, &fb_cursor_col, "[process] switching to init process...\n", 0x0E);
     
     extern void scheduler_switch_to_next_process(void);

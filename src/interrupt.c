@@ -9,6 +9,8 @@
 #include "header/filesystem/ext2.h"
 #include "header/text/framebuffer.h"
 #include "header/driver/disk.h"
+#include "header/driver/cmos.h"
+#include "header/driver/speaker.h"
 #include "header/process/process.h"
 #include "header/process/scheduler.h"
 
@@ -185,45 +187,16 @@ void main_interrupt_handler(struct InterruptFrame *frame)
     {
     case PIC1_OFFSET + IRQ_TIMER: // usually 0x20
         pic_ack(IRQ_TIMER);
-        // Timer interrupt - save context and trigger scheduler (if enabled)
-        {
-            extern bool scheduler_is_enabled(void);
-            extern void scheduler_save_context_to_current_running_pcb(struct Context ctx);
-            extern void scheduler_switch_to_next_process(void) __attribute__((noreturn));
-            extern struct ProcessControlBlock* process_get_current_running_pcb_pointer(void);
-            
-            // Check if interrupt came from USER mode (not kernel)
-            // CS with RPL=3 means user mode (interrupt from user process)
-            // Skip kernel interrupts to avoid saving kernel context
-            uint16_t cs = (uint16_t)frame->int_stack.cs;
-            bool from_user = (cs & 0x3) == 0x3;
-            
-            if (!from_user) {
-                // Interrupt from KERNEL mode - ignore
-                break;
-            }
-            
-            // Only do context switch if scheduler is enabled
-            if (scheduler_is_enabled()) {
-                // Get current running process
-                struct ProcessControlBlock *current_pcb = process_get_current_running_pcb_pointer();
-                if (current_pcb == NULL) {
-                    break;  // No running process, skip context switch
-                }
-                
-                // Convert interrupt frame to context
-                // Frame is now pointer to original stack - ESP/SS extraction works!
-                struct Context current_context = interrupt_frame_to_context_ptr(frame);
-                
-                // Set page directory pointer from current PCB
-                current_context.page_directory_virtual_addr = current_pcb->context.page_directory_virtual_addr;
-                
-                // Save context to current running process
-                scheduler_save_context_to_current_running_pcb(current_context);
-                
-                // Switch to next process (does not return)
-                scheduler_switch_to_next_process();
-            }
+        
+        // Timer interrupt - preemptive scheduler
+        // Only do context switch if:
+        // 1. Scheduler is enabled
+        // 2. We're in user mode (CS has RPL=3)
+        // This prevents re-entrant context switching during syscalls
+        if (scheduler_is_enabled() && (frame.int_stack.cs & 0x3) == 0x3) {
+            struct Context ctx = interrupt_frame_to_context_ptr(&frame);
+            scheduler_save_context_to_current_running_pcb(ctx);
+            scheduler_switch_to_next_process();
         }
         break;
 
@@ -236,7 +209,15 @@ void main_interrupt_handler(struct InterruptFrame *frame)
         
         // debug_print("[syscall handler hit]\n", 0x0E);
         // puts("HIIII", 5, 0xF);
-        syscall(*frame);  // Pass by value for syscall (needs to modify frame)
+        syscall(&frame);
+        
+        // CRITICAL: Restore caller's page directory before IRET
+        // syscall() switches to kernel PD at the end, but we need to be in
+        // caller's PD when we return to user-space
+        struct ProcessControlBlock *current = process_get_current_running_pcb_pointer();
+        if (current && current->context.page_directory_virtual_addr) {
+            paging_use_page_directory(current->context.page_directory_virtual_addr);
+        }
         break;
 
     default:
@@ -280,13 +261,15 @@ void print_uint32_hex(uint32_t val, uint8_t color) {
 }
 
 
-void syscall(struct InterruptFrame frame) {
+static void syscall(struct InterruptFrame *frame) {
+    // Note: Interrupts are already disabled during interrupt handler (EFLAGS.IF cleared by CPU)
+    // and will be restored by IRET. No need to explicitly cli/sti here.
    
-    switch (frame.cpu.general.eax) {
+    switch (frame->cpu.general.eax) {
         case 0: { /* read */
             struct EXT2DriverRequest *user_req = 
-                (struct EXT2DriverRequest *)frame.cpu.general.ebx;
-            int8_t *ret_ptr = (int8_t *)frame.cpu.general.ecx;
+                (struct EXT2DriverRequest *)frame->cpu.general.ebx;
+            int8_t *ret_ptr = (int8_t *)frame->cpu.general.ecx;
             
             struct EXT2DriverRequest kernel_req;
             char kernel_name_buf[256];  // No static!
@@ -335,7 +318,14 @@ void syscall(struct InterruptFrame frame) {
                     dst[i] = kernel_read_buf[i];
                 }
             }
-            
+
+            // Write actual bytes-read back into the user request struct so callers
+            // (e.g., cat) can see how many bytes were returned.
+            {
+                struct EXT2DriverRequest *orig_user_req = (struct EXT2DriverRequest *)frame->cpu.general.ebx;
+                orig_user_req->buffer_size = kernel_req.buffer_size;
+            }
+
             *ret_ptr = ret;
             break;
         }
@@ -343,8 +333,8 @@ void syscall(struct InterruptFrame frame) {
 
         case 1: { /* readdir */
             struct EXT2DriverRequest *user_req = 
-                (struct EXT2DriverRequest *)frame.cpu.general.ebx;
-            int8_t *ret_ptr = (int8_t *)frame.cpu.general.ecx;
+                (struct EXT2DriverRequest *)frame->cpu.general.ebx;
+            int8_t *ret_ptr = (int8_t *)frame->cpu.general.ecx;
             
             struct EXT2DriverRequest kernel_req;
             char kernel_name_buf[256];
@@ -421,8 +411,8 @@ void syscall(struct InterruptFrame frame) {
 
         case 2: { /* syscall_writefile */
             struct EXT2DriverRequest *user_req = 
-                (struct EXT2DriverRequest *)frame.cpu.general.ebx;
-            int8_t *ret_ptr = (int8_t *)frame.cpu.general.ecx;
+                (struct EXT2DriverRequest *)frame->cpu.general.ebx;
+            int8_t *ret_ptr = (int8_t *)frame->cpu.general.ecx;
             
             struct EXT2DriverRequest kernel_req;
             
@@ -488,10 +478,10 @@ void syscall(struct InterruptFrame frame) {
             break;
         }
 
-    case 3: { /* delete */
+        case 3: { /* delete */
         struct EXT2DriverRequest *user_req = 
-            (struct EXT2DriverRequest *)frame.cpu.general.ebx;
-        int8_t *ret_ptr = (int8_t *)frame.cpu.general.ecx;
+            (struct EXT2DriverRequest *)frame->cpu.general.ebx;
+        int8_t *ret_ptr = (int8_t *)frame->cpu.general.ecx;
         
         struct EXT2DriverRequest kernel_req;
         char kernel_name_buffer[256];
@@ -551,21 +541,41 @@ void syscall(struct InterruptFrame frame) {
         break;
     }
 
-        case 4:
-            get_keyboard_buffer((char*) frame.cpu.general.ebx);
+        case 4: { /* Non-blocking keyboard read: ebx = buffer pointer */
+            char *user_buf = (char*) frame->cpu.general.ebx;
+            struct ProcessControlBlock *caller_pcb = process_get_current_running_pcb_pointer();
+            struct PageDirectory *caller_pd = caller_pcb->context.page_directory_virtual_addr;
+            
+            /* Switch to caller's page directory to access user buffer */
+            paging_use_page_directory(caller_pd);
+            
+            /* Try to read one character - non-blocking */
+            char c;
+            if (keyboard_read_char(&c)) {
+                /* Character available - write it as a 2-byte string */
+                user_buf[0] = c;
+                user_buf[1] = '\0';
+            } else {
+                /* No character - return empty string */
+                user_buf[0] = '\0';
+            }
+            
+            /* Restore kernel page directory */
+            paging_use_page_directory(&_paging_kernel_page_directory);
             break;
+        }
         case 5: { /* Text output putchar(): ebx = char value (low 8 bits), ecx = color */
             putchar(
-                (char)(frame.cpu.general.ebx),
-                frame.cpu.general.ecx
+                (char)(frame->cpu.general.ebx),
+                frame->cpu.general.ecx
             );
             break;
         }
         case 6:
             puts(
-                (char*) frame.cpu.general.ebx, 
-                frame.cpu.general.ecx, 
-                frame.cpu.general.edx
+                (char*) frame->cpu.general.ebx, 
+                frame->cpu.general.ecx, 
+                frame->cpu.general.edx
             ); // Assuming puts() exist in kernel
             break;
         case 7: 
@@ -577,17 +587,208 @@ void syscall(struct InterruptFrame frame) {
             fb_cursor_col = 0;
             framebuffer_set_cursor(0, 0);
             break;
-        case 10: { /* exit syscall */
-            struct ProcessControlBlock *current_pcb = process_get_current_running_pcb_pointer();
-            if (current_pcb != NULL) {
-                uint32_t pid = current_pcb->metadata.pid;
-                process_destroy(pid);
-                current_pcb->state = PROCESS_STATE_INACTIVE;
-                scheduler_switch_to_next_process();
-            } else {
-                while (1) { __asm__ volatile("hlt"); }
+        case 9: { /* read CMOS time: ebx = user pointer to buffer */
+            struct CMOSDateTime tmp;
+            cmos_read_datetime(&tmp);
+            void *user_buf = (void*) frame->cpu.general.ebx;
+            
+            // Get caller's page directory
+            struct ProcessControlBlock *caller_pcb = process_get_current_running_pcb_pointer();
+            struct PageDirectory *caller_pd = caller_pcb ? caller_pcb->context.page_directory_virtual_addr : NULL;
+
+            // Switch to caller's page directory to access user memory
+            if (caller_pd) {
+                paging_use_page_directory(caller_pd);
             }
-            break;
-        }
+
+            // Copy to user space byte-by-byte
+            uint8_t *dst = (uint8_t*) user_buf;
+            dst[0] = tmp.seconds;
+            dst[1] = tmp.minutes;
+            dst[2] = tmp.hours;
+            dst[3] = tmp.day;
+            dst[4] = tmp.month;
+            dst[5] = tmp.year;
+
+            // Switch back to kernel page directory
+            paging_use_page_directory(&_paging_kernel_page_directory);
+            break; }
+        case 14: { /* draw text at absolute position: ebx=user ptr, ecx=row, edx=col */
+            char kernel_text[128];
+            void *user_ptr = (void*) frame->cpu.general.ebx;
+            uint32_t row = frame->cpu.general.ecx;
+            uint32_t col = frame->cpu.general.edx;
+
+            // Get caller's page directory
+            struct ProcessControlBlock *caller_pcb = process_get_current_running_pcb_pointer();
+            struct PageDirectory *caller_pd = caller_pcb ? caller_pcb->context.page_directory_virtual_addr : NULL;
+
+            // Switch to caller's page directory to access user memory
+            if (caller_pd) {
+                paging_use_page_directory(caller_pd);
+            }
+
+            // Directly copy from user space (no validation wrapper)
+            for (int i = 0; i < 127; i++) {
+                kernel_text[i] = ((char*)user_ptr)[i];
+                if (kernel_text[i] == '\0') break;
+            }
+            kernel_text[127] = '\0';
+
+            // Switch back to kernel page directory
+            paging_use_page_directory(&_paging_kernel_page_directory);
+
+            // Draw each character sequentially
+            for (uint32_t i = 0; kernel_text[i] && col < 80; i++, col++) {
+                framebuffer_write((uint8_t)row, (uint8_t)col, kernel_text[i], 0x0F, 0x00);
+            }
+            break; }
+        case 15: { /* yield: save context and switch to next process */
+            // Convert interrupt frame to Context and save it
+            struct Context ctx = interrupt_frame_to_context_ptr(frame);
+            scheduler_save_context_to_current_running_pcb(ctx);
+            // Switch to next process (does not return)
+            scheduler_switch_to_next_process();
+            break; }
+        case 16: { /* speaker_play: play tone at frequency */
+            uint32_t frequency = frame->cpu.general.ebx;
+            speaker_play(frequency);
+            break; }
+        case 17: { /* speaker_stop: stop sound */
+            speaker_stop();
+            break; }
+        case 18: { /* speaker_beep: play beep with duration */
+            uint32_t frequency = frame->cpu.general.ebx;
+            uint32_t duration_ms = frame->cpu.general.ecx;
+            speaker_beep(frequency, duration_ms);
+            break; }
+        case 10: { // syscall exit
+            // EBX may contain exit code (ignored for now)
+            // Find current running process and destroy it, then schedule next
+            struct ProcessControlBlock *cur = process_get_current_running_pcb_pointer();
+            if (cur != NULL) {
+                uint32_t pid = cur->metadata.pid;
+                // Switch to kernel page directory first to safely free user page directory
+                paging_use_page_directory(&_paging_kernel_page_directory);
+                // Destroy process resources (free its page directory, pages, PCB)
+                (void)process_destroy(pid);
+
+                // Try to respawn a shell if no other process exists
+                struct EXT2DriverRequest shell_req = {
+                    .buf = (uint8_t*)0,
+                    .name = "shell",
+                    .name_len = 5,
+                    .parent_inode = 2,
+                    .buffer_size = 0x100000,
+                };
+                int32_t new_pid = process_create_user_process(shell_req);
+                if (new_pid >= 0) {
+                    // Optional: print info to framebuffer
+                    fb_puts(&fb_cursor_row, &fb_cursor_col, "[process] respawned shell (PID=", 0x0A);
+                    fb_put_hex(&fb_cursor_row, &fb_cursor_col, new_pid, 0x0A);
+                    fb_puts(&fb_cursor_row, &fb_cursor_col, ")\n", 0x0A);
+                }
+            }
+            // Switch to next process (this function does not return)
+            scheduler_switch_to_next_process();
+            break; }
+        case 11: { /* create user process */
+            
+            struct EXT2DriverRequest *user_req = (struct EXT2DriverRequest *)frame->cpu.general.ebx;
+            int32_t *ret_ptr = (int32_t *)frame->cpu.general.ecx;
+
+            struct EXT2DriverRequest kernel_req;
+            char kernel_name_buffer[256];
+
+            // Copy fields
+            kernel_req.parent_inode = user_req->parent_inode;
+            kernel_req.is_directory = user_req->is_directory;
+            kernel_req.buffer_size = user_req->buffer_size;
+            kernel_req.buf = user_req->buf;
+            kernel_req.name_len = user_req->name_len;
+
+            // Copy name string from user space
+            char *user_name_ptr = user_req->name;
+            for (uint32_t i = 0; i < kernel_req.name_len && i < 255; i++) {
+                kernel_name_buffer[i] = user_name_ptr[i];
+            }
+            kernel_name_buffer[kernel_req.name_len] = '\0';
+            kernel_req.name = kernel_name_buffer;
+
+            // Strip leading '/' if present and set parent to root
+            if (kernel_req.name_len > 0 && kernel_name_buffer[0] == '/') {
+                kernel_req.parent_inode = FS_ROOT_INO;
+                // Shift name left by 1 to remove '/'
+                int new_len = 0;
+                for (int i = 1; i < kernel_req.name_len && i < 255; i++) {
+                    kernel_name_buffer[new_len++] = kernel_name_buffer[i];
+                }
+                kernel_name_buffer[new_len] = '\0';
+                kernel_req.name_len = new_len;
+            }
+
+            // Save caller's page directory BEFORE creating new process
+            struct ProcessControlBlock *caller_pcb = process_get_current_running_pcb_pointer();
+            struct PageDirectory *caller_pd = caller_pcb ? caller_pcb->context.page_directory_virtual_addr : NULL;
+
+            // Call process creation
+            int32_t pid = process_create_user_process(kernel_req);
+            
+            // Switch to caller's PD to write return value to user-space
+            if (caller_pd) {
+                paging_use_page_directory(caller_pd);
+            }
+            
+            // Write return value to user-space
+            if (ret_ptr) {
+                *ret_ptr = pid;
+            }
+            
+            // Switch back to kernel PD before returning
+            paging_use_page_directory(&_paging_kernel_page_directory);
+
+            break; }
+
+        case 12: { /* kill process by pid */
+            uint32_t pid = (uint32_t)frame->cpu.general.ebx;
+            int8_t *ret_ptr = (int8_t *)frame->cpu.general.ecx;
+
+            bool ok = process_destroy(pid);
+            if (ret_ptr) *ret_ptr = ok ? 0 : -1;
+            break; }
+
+        case 13: { /* list processes */
+            void *user_buf = (void *)frame->cpu.general.ebx;
+            uint32_t buf_size = frame->cpu.general.ecx;
+            uint32_t *user_count_ptr = (uint32_t *)frame->cpu.general.edx;
+
+            // Build kernel-side process info array
+            struct {
+                uint32_t pid;
+                char name[PROCESS_NAME_LENGTH_MAX];
+            } kernel_proc_buf[PROCESS_COUNT_MAX];
+
+            uint32_t count = 0;
+            for (uint32_t i = 0; i < PROCESS_COUNT_MAX && count < PROCESS_COUNT_MAX; i++) {
+                if (_process_list[i].state != PROCESS_STATE_INACTIVE) {
+                    kernel_proc_buf[count].pid = _process_list[i].metadata.pid;
+                    // copy name (ensure null-terminated)
+                    for (int j = 0; j < PROCESS_NAME_LENGTH_MAX; j++) {
+                        kernel_proc_buf[count].name[j] = _process_list[i].metadata.process_name[j];
+                    }
+                    count++;
+                }
+            }
+
+            // Copy to user buffer (byte-by-byte)
+            uint8_t *src = (uint8_t *)kernel_proc_buf;
+            uint8_t *dst = (uint8_t *)user_buf;
+            uint32_t copy_size = (buf_size < sizeof(kernel_proc_buf)) ? buf_size : sizeof(kernel_proc_buf);
+            for (uint32_t i = 0; i < copy_size; i++) dst[i] = src[i];
+
+            // Write count back to user-space if pointer provided
+            if (user_count_ptr) *user_count_ptr = count;
+            break; }
     }
+    // Interrupts will be automatically re-enabled by IRET
 }
