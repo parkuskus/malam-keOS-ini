@@ -13,6 +13,7 @@
 #include "header/filesystem/ext2.h"
 #include "header/memory/paging.h"
 #include "header/process/process.h"
+#include "header/graphics/graphics.h"
 
 extern void load_gdt(struct GDTR *);
 
@@ -39,7 +40,8 @@ void kernel_setup(void)
     // 4) Initialize speaker
     speaker_init();
 
-    // 5) Initialize framebuffer
+    // 5) Switch to graphics mode + clear framebuffer
+    initialize_vga();
     framebuffer_clear();
     fb_scrollback_init();
     framebuffer_set_cursor(0, 0);

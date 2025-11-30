@@ -36,6 +36,7 @@ OBJS := \
 	$(BIN)/driver/disk.o \
 	$(BIN)/driver/cmos.o \
 	$(BIN)/driver/speaker.o \
+	$(BIN)/graphics/graphics.o \
 	$(BIN)/filesystem/ext2.o \
 	$(BIN)/memory/paging.o \
 	$(BIN)/stdlib/string.o \
@@ -95,6 +96,7 @@ dirs:
 	         $(BIN)/cpu \
 	         $(BIN)/text \
 	         $(BIN)/driver \
+	         $(BIN)/graphics \
 	         $(BIN)/filesystem \
 	         $(BIN)/memory \
 	         $(BIN)/user-mode \

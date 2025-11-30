@@ -9,18 +9,10 @@
 #define CURSOR_PORT_CMD 0x03D4
 #define CURSOR_PORT_DATA 0x03D5
 
-// Scrollback buffer configuration
+// Scrollback buffer configuration (no-op in graphics backend, kept for compatibility)
 #define SCROLLBACK_LINES 100  // Total lines to keep in history (including visible 25)
-#define VGA_WIDTH 80
+#define VGA_WIDTH 64
 #define VGA_HEIGHT 25
-
-/**
- * Terminal framebuffer
- * Resolution: 80x25
- * Starting at FRAMEBUFFER_MEMORY_OFFSET,
- * - Even number memory: Character, 8-bit
- * - Odd number memory:  Character color lower 4-bit, Background color upper 4-bit
- */
 
 /**
  * Set framebuffer character and color with corresponding parameter values.
