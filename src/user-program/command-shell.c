@@ -20,6 +20,39 @@ static bool pipeline_capture_mode = false;
 static const char *pipeline_input_buffer = NULL;
 static uint32_t pipeline_input_pos = 0;
 
+// Command history (stores last 20 commands)
+#define HISTORY_SIZE 20
+#define MAX_CMD_LEN 512
+static char command_history[HISTORY_SIZE][MAX_CMD_LEN];
+static int history_count = 0;  // Total commands added (can exceed HISTORY_SIZE)
+static int history_index = 0;  // Current position when navigating
+
+void add_to_history(const char *cmd) {
+    if (cmd[0] == '\0') return;  // Don't add empty commands
+    
+    // Calculate actual slot (circular buffer)
+    int slot = history_count % HISTORY_SIZE;
+    
+    // Copy command to history
+    int i = 0;
+    while (cmd[i] && i < MAX_CMD_LEN - 1) {
+        command_history[slot][i] = cmd[i];
+        i++;
+    }
+    command_history[slot][i] = '\0';
+    
+    history_count++;
+    history_index = history_count;  // Reset to newest
+}
+
+const char* get_history_at(int index) {
+    if (history_count == 0) return NULL;
+    if (index < 0 || index >= history_count) return NULL;
+    
+    int slot = index % HISTORY_SIZE;
+    return command_history[slot];
+}
+
 void syscall(uint32_t eax, uint32_t ebx, uint32_t ecx, uint32_t edx) {
     __asm__ volatile("mov %0, %%ebx" : : "r"(ebx));
     __asm__ volatile("mov %0, %%ecx" : : "r"(ecx));
@@ -203,6 +236,8 @@ void user_putln(const char *s) {
 
 int read_line(char *buf, int maxlen) {
     int i = 0;
+    int temp_history_index = history_count;  // Start at newest (after all history)
+    
     while (i < maxlen - 1) {
         char c = syscall_getchar();
         
@@ -221,6 +256,70 @@ int read_line(char *buf, int maxlen) {
         if (c == '\n') break;
         if (c == '\t') continue;  // Ignore tab for now
         
+        // Handle arrow up (0x10) - previous command
+        if (c == 0x10) {
+            if (temp_history_index > 0 && history_count > 0) {
+                // Calculate the oldest available command
+                int oldest = (history_count > HISTORY_SIZE) ? (history_count - HISTORY_SIZE) : 0;
+                
+                if (temp_history_index > oldest) {
+                    temp_history_index--;
+                    const char *cmd = get_history_at(temp_history_index);
+                    
+                    if (cmd) {
+                        // Clear current line
+                        while (i > 0) {
+                            syscall_putchar('\b', 0xF);
+                            syscall_putchar(' ', 0xF);
+                            syscall_putchar('\b', 0xF);
+                            i--;
+                        }
+                        
+                        // Copy and display history command
+                        i = 0;
+                        while (cmd[i] && i < maxlen - 1) {
+                            buf[i] = cmd[i];
+                            syscall_putchar(cmd[i], 0xF);
+                            i++;
+                        }
+                    }
+                }
+            }
+            continue;
+        }
+        
+        // Handle arrow down (0x11) - next command
+        if (c == 0x11) {
+            if (temp_history_index < history_count) {
+                temp_history_index++;
+                
+                // Clear current line
+                while (i > 0) {
+                    syscall_putchar('\b', 0xF);
+                    syscall_putchar(' ', 0xF);
+                    syscall_putchar('\b', 0xF);
+                    i--;
+                }
+                
+                if (temp_history_index < history_count) {
+                    // Show next command from history
+                    const char *cmd = get_history_at(temp_history_index);
+                    if (cmd) {
+                        i = 0;
+                        while (cmd[i] && i < maxlen - 1) {
+                            buf[i] = cmd[i];
+                            syscall_putchar(cmd[i], 0xF);
+                            i++;
+                        }
+                    }
+                } else {
+                    // At newest - clear line
+                    i = 0;
+                }
+            }
+            continue;
+        }
+        
         if (c == '\b') {
             // Only allow backspace if we have characters to delete
             if (i > 0) {
@@ -238,6 +337,12 @@ int read_line(char *buf, int maxlen) {
     }
     buf[i] = '\0';
     syscall_putchar('\n', 0xF);
+    
+    // Add to history if not empty
+    if (i > 0) {
+        add_to_history(buf);
+    }
+    
     return i;
 }
 
