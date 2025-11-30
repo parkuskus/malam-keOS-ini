@@ -8,9 +8,11 @@ int main(void) {
     user_putln("Welcome to Malam KeOS Shell");
 
     while (1) {
-        user_puts("cibai@malam-keOS-ini");
-        user_puts(cwd);
-        user_puts("$ ");
+        user_puts_color("cibai", 0x02);           // green
+        user_puts_color("@", 0x08);              // grey
+        user_puts_color("malam-keOS-ini", 0x09); // blue
+        user_puts_color(cwd, 0x09);              // blue (path)
+        user_puts_color("$ ", 0x0F);             // white
         int len = read_line(line, sizeof(line));
         if (len <= 0) continue;
 

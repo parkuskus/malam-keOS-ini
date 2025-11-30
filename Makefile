@@ -34,6 +34,8 @@ OBJS := \
 	$(BIN)/intsetup.o \
 	$(BIN)/keyboard.o \
 	$(BIN)/driver/disk.o \
+	$(BIN)/driver/cmos.o \
+	$(BIN)/driver/speaker.o \
 	$(BIN)/filesystem/ext2.o \
 	$(BIN)/memory/paging.o \
 	$(BIN)/stdlib/string.o \
@@ -52,7 +54,7 @@ just-build: iso
 
 # Jalankan QEMU
 run: iso disk
-	qemu-system-i386 -cdrom $(ISO_FILE) -drive file=$(strip $(DISK_IMG)),format=raw,if=ide,media=disk
+	qemu-system-i386 -cdrom $(ISO_FILE) -drive file=$(strip $(DISK_IMG)),format=raw,if=ide,media=disk -audiodev sdl,id=speaker -machine pcspk-audiodev=speaker
 
 # Buat ISO bootable
 iso: $(KERNEL_ELF) $(SRC)/menu.lst other/grub1 | dirs
@@ -130,10 +132,83 @@ user-shell:
 	@rm -f *.o
 
 
+user-clock:
+	@$(AS) $(AFLAGS) src/user-program/crt0.s -o crt0.o
+	@$(CC) -m32 -ffreestanding -nostdlib -fno-pie -Iheader -Isrc -c src/user-program/clock.c -o clock.o
+	@$(CC) -m32 -ffreestanding -nostdlib -fno-pie -Iheader -Isrc -c src/user-program/command-shell.c -o command-shell.o
+	@$(CC) -m32 -ffreestanding -nostdlib -fno-pie -Iheader -Isrc -c src/stdlib/string.c -o string.o
+
+	@$(LD) -T src/user-program/user-linker.ld -m elf_i386 --oformat=binary \
+		crt0.o clock.o command-shell.o string.o -o bin/clock
+	@echo "✔ Linked -> bin/clock (flat binary user program)"
+
+	@$(LD) -T src/user-program/user-linker.ld -m elf_i386 --oformat=elf32-i386 \
+		crt0.o clock.o command-shell.o string.o -o bin/clock_elf
+	@echo "✔ Linked -> bin/clock_elf (ELF32 debug version)"
+
+	@size --target=binary bin/clock
+	@rm -f *.o
+
+# ==== User Speaker Test Program ====
+user-speaker-test: | dirs
+	@echo "Building speaker-test..."
+	@$(AS) $(AFLAGS) src/user-program/crt0.s -o crt0.o
+	@$(CC) -m32 -ffreestanding -nostdlib -fno-pie -Iheader -Isrc -c src/user-program/speaker-test.c -o speaker-test.o
+	@$(CC) -m32 -ffreestanding -nostdlib -fno-pie -Iheader -Isrc -c src/user-program/command-shell.c -o command-shell.o
+	@$(CC) -m32 -ffreestanding -nostdlib -fno-pie -Iheader -Isrc -c src/stdlib/string.c -o string.o
+
+	@$(LD) -T src/user-program/user-linker.ld -m elf_i386 --oformat=binary \
+		crt0.o speaker-test.o command-shell.o string.o -o bin/speaker-test
+	@echo "✔ Linked -> bin/speaker-test (flat binary user program)"
+
+	@$(LD) -T src/user-program/user-linker.ld -m elf_i386 --oformat=elf32-i386 \
+		crt0.o speaker-test.o command-shell.o string.o -o bin/speaker-test_elf
+	@echo "✔ Linked -> bin/speaker-test_elf (ELF32 debug version)"
+
+	@size --target=binary bin/speaker-test
+	@rm -f *.o
+
+# ==== User Music Player Program ====
+user-music-player: | dirs
+	@echo "Building music-player..."
+	@$(AS) $(AFLAGS) src/user-program/crt0.s -o crt0.o
+	@$(CC) -m32 -ffreestanding -nostdlib -fno-pie -Iheader -Isrc -c src/user-program/music-player.c -o music-player.o
+	@$(CC) -m32 -ffreestanding -nostdlib -fno-pie -Iheader -Isrc -c src/user-program/command-shell.c -o command-shell.o
+	@$(CC) -m32 -ffreestanding -nostdlib -fno-pie -Iheader -Isrc -c src/stdlib/string.c -o string.o
+
+	@$(LD) -T src/user-program/user-linker.ld -m elf_i386 --oformat=binary \
+		crt0.o music-player.o command-shell.o string.o -o bin/music-player
+	@echo "✔ Linked -> bin/music-player (flat binary user program)"
+
+	@$(LD) -T src/user-program/user-linker.ld -m elf_i386 --oformat=elf32-i386 \
+		crt0.o music-player.o command-shell.o string.o -o bin/music-player_elf
+	@echo "✔ Linked -> bin/music-player_elf (ELF32 debug version)"
+
+	@size --target=binary bin/music-player
+	@rm -f *.o
+
+# ==== Insert music-player ke dalam filesystem (EXT2)
+insert-music-player: inserter user-music-player disk
+	@echo "Inserting music-player into root directory..."
+	@cd bin && ./inserter music-player 2 disk.img
+	@echo "✔ Done writing image: bin/disk.img"
+
+# ==== Insert speaker-test ke dalam filesystem (EXT2)
+insert-speaker-test: inserter user-speaker-test disk
+	@echo "Inserting speaker-test into root directory..."
+	@cd bin && ./inserter speaker-test 2 disk.img
+	@echo "✔ Done writing image: bin/disk.img"
+
+
 # ==== Insert shell ke dalam filesystem (EXT2)
 insert-shell: inserter user-shell disk
 	@echo "Inserting shell into root directory..."
 	@cd bin && ./inserter shell 2 disk.img
+	@echo "✔ Done writing image: bin/disk.img"
+
+insert-clock: inserter user-clock disk
+	@echo "Inserting clock into root directory..."
+	@cd bin && ./inserter clock 2 disk.img
 	@echo "✔ Done writing image: bin/disk.img"
 
 # ==== Disk image (otomatis dibuat jika belum ada)
@@ -151,8 +226,10 @@ clean:
 	@echo "Clean"
 
 # bikin ulang all the way
-ulang: clean disk user-shell insert-shell run
- 
+ulang: clean disk user-shell user-clock user-music-player insert-shell insert-music-player insert-clock run
+
+telanjang: clean disk user-shell insert-shell run
+
 # compile semua tpi disknya sama
-hantam: disk user-shell insert-shell run
+hantam: disk user-shell user-clock insert-shell insert-clock run
 

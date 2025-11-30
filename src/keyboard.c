@@ -149,9 +149,26 @@ void keyboard_isr(void) {
         return;
     }
 
-    /* Handle Arrow Up/Down for scrollback (when Ctrl is pressed) */
-    if (ctrl_pressed && (sc == 0x48 || sc == 0x50)) {  // Ctrl + Arrow Up/Down
-        fb_scrollback_handle_key(sc);
+    /* Handle Arrow Up/Down */
+    if (sc == 0x48) {  // Arrow Up
+        if (ctrl_pressed) {
+            // Ctrl + Arrow Up: scrollback
+            fb_scrollback_handle_key(sc);
+        } else {
+            // Arrow Up: send special code for command history
+            kbd_buf_push(0x10);  // Special code for up arrow
+        }
+        pic_ack(IRQ_KEYBOARD);
+        return;
+    }
+    if (sc == 0x50) {  // Arrow Down
+        if (ctrl_pressed) {
+            // Ctrl + Arrow Down: scrollback
+            fb_scrollback_handle_key(sc);
+        } else {
+            // Arrow Down: send special code for command history
+            kbd_buf_push(0x11);  // Special code for down arrow
+        }
         pic_ack(IRQ_KEYBOARD);
         return;
     }
@@ -165,6 +182,12 @@ void keyboard_isr(void) {
 
     /* Break-code? (bit 7 = 1) -> abaikan untuk versi sederhana */
     if (sc & 0x80) {
+        pic_ack(IRQ_KEYBOARD);
+        return;
+    }
+
+    // Don't accept regular keyboard input while in scrollback mode
+    if (fb_is_in_scrollback()) {
         pic_ack(IRQ_KEYBOARD);
         return;
     }

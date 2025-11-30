@@ -159,12 +159,13 @@ int32_t process_create_user_process(struct EXT2DriverRequest request) {
     new_pcb->context.gs = GDT_USER_DATA_SEGMENT_SELECTOR | 0x3;  // General purpose
     new_pcb->context.ss = GDT_USER_DATA_SEGMENT_SELECTOR | 0x3;  // Stack segment, RPL = 3
 
+    extern void fb_put_hex(uint8_t*, uint8_t*, uint32_t, uint8_t);
     // Switch to new process page directory to load executable
     paging_use_page_directory(page_dir);
 
     // Read executable from filesystem
     int32_t read_status = read(&request);
-    
+
     // Switch back to kernel page directory
     paging_use_page_directory(&_paging_kernel_page_directory);
 
@@ -194,6 +195,7 @@ int32_t process_create_user_process(struct EXT2DriverRequest request) {
     retcode = new_pcb->metadata.pid;
 
 exit_cleanup:
+    // Interrupts will be restored by IRET when returning from syscall
     return retcode;
 }
 
