@@ -9,6 +9,11 @@
 #define CURSOR_PORT_CMD 0x03D4
 #define CURSOR_PORT_DATA 0x03D5
 
+/**
+ * Called by timer interrupt to handle cursor blinking
+ */
+void framebuffer_timer_tick(void);
+
 // Scrollback buffer configuration
 #define SCROLLBACK_LINES 100  // Total lines to keep in history (including visible 25)
 #define VGA_WIDTH 80

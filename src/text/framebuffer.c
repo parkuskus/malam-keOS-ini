@@ -16,6 +16,11 @@
 // Graphics mode flag
 static bool graphics_mode_active = false;
 
+// Cursor blink state for graphics mode
+static bool cursor_visible = true;
+static uint32_t blink_counter = 0;
+#define BLINK_RATE 500  // Toggle every 500ms (at 1000Hz timer)
+
 // Scrollback buffer: stores SCROLLBACK_LINES * VGA_WIDTH cells (char + attr)
 static uint16_t scrollback_buffer[SCROLLBACK_LINES * VGA_WIDTH];
 static uint32_t current_line = 0;  // Current line being written in circular buffer
@@ -45,7 +50,6 @@ void framebuffer_write(uint8_t row, uint8_t col, char c, uint8_t fg, uint8_t bg)
     if (graphics_mode_active) {
         (void)fg; (void)bg;
         graphics_write_char_default(col, row, c);
-        swap_buffer();
         return;
     }
     
@@ -85,9 +89,10 @@ void fb_scroll_up(uint8_t lines)
         return;
     
     if (graphics_mode_active) {
-        // Graphics mode scrolling: clear and redraw wallpaper
-        clear_screen();
-        swap_buffer();
+        // Graphics mode scrolling: use graphics_scroll for each line
+        for (uint8_t i = 0; i < lines; i++) {
+            graphics_scroll();
+        }
         return;
     }
     
@@ -379,6 +384,11 @@ bool fb_is_in_scrollback(void) {
 void puts(const char* str, uint32_t len, uint8_t color) {
     const uint8_t MAX_USABLE_ROW = VGA_ROWS - 2; // Row 23
     
+    // In graphics mode, erase cursor before writing
+    if (graphics_mode_active) {
+        erase_cursor();
+    }
+    
     for (uint32_t i = 0; i < len; i++) {
         // Check if we're at row 24 before processing character
         if (fb_cursor_row >= VGA_ROWS - 1) {
@@ -418,10 +428,23 @@ void puts(const char* str, uint32_t len, uint8_t color) {
         }
     }
     framebuffer_set_cursor(fb_cursor_row, fb_cursor_col);
+    
+    // In graphics mode, draw cursor and swap buffer once at the end
+    if (graphics_mode_active) {
+        cursor_visible = true;  // Reset blink state when typing
+        blink_counter = 0;
+        draw_cursor();
+        swap_buffer();
+    }
 }
 
 void puts_bg(const char* str, uint32_t len, uint8_t fg_color, uint8_t bg_color) {
     const uint8_t MAX_USABLE_ROW = VGA_ROWS - 2; // Row 23
+    
+    // In graphics mode, erase cursor before writing
+    if (graphics_mode_active) {
+        erase_cursor();
+    }
     
     for (uint32_t i = 0; i < len; i++) {
         // Check if we're at row 24 before processing character
@@ -462,11 +485,24 @@ void puts_bg(const char* str, uint32_t len, uint8_t fg_color, uint8_t bg_color) 
         }
     }
     framebuffer_set_cursor(fb_cursor_row, fb_cursor_col);
+    
+    // In graphics mode, draw cursor and swap buffer once at the end
+    if (graphics_mode_active) {
+        cursor_visible = true;  // Reset blink state when typing
+        blink_counter = 0;
+        draw_cursor();
+        swap_buffer();
+    }
 }
 
 void putchar(char c, uint8_t color) {
     // Reserve row 24, so shell only uses rows 1-23
     const uint8_t MAX_USABLE_ROW = VGA_ROWS - 2; // Row 23 (0-indexed)
+    
+    // In graphics mode, erase cursor before writing
+    if (graphics_mode_active) {
+        erase_cursor();
+    }
     
     // Check if we're at or beyond row 24 - scroll BEFORE doing anything
     if (fb_cursor_row >= VGA_ROWS - 1) {  // Row 24 or beyond
@@ -516,4 +552,36 @@ void putchar(char c, uint8_t color) {
     }
     
     framebuffer_set_cursor(fb_cursor_row, fb_cursor_col);
+    
+    // In graphics mode, draw cursor and swap buffer once at the end
+    if (graphics_mode_active) {
+        cursor_visible = true;  // Reset blink state when typing
+        blink_counter = 0;
+        draw_cursor();
+        swap_buffer();
+    }
+}
+
+/**
+ * Timer tick handler for cursor blinking (called by timer interrupt)
+ * This makes the cursor blink at ~2Hz (toggle every 500ms)
+ */
+void framebuffer_timer_tick(void) {
+    if (!graphics_mode_active) {
+        return;  // Only blink in graphics mode
+    }
+    
+    blink_counter++;
+    if (blink_counter >= BLINK_RATE) {
+        blink_counter = 0;
+        cursor_visible = !cursor_visible;
+        
+        // Toggle cursor visibility
+        if (cursor_visible) {
+            draw_cursor();
+        } else {
+            erase_cursor();
+        }
+        swap_buffer();
+    }
 }

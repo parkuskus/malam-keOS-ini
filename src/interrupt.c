@@ -202,6 +202,9 @@ void main_interrupt_handler(struct InterruptFrame frame)
     case PIC1_OFFSET + IRQ_TIMER: // usually 0x20
         pic_ack(IRQ_TIMER);
         
+        // Handle cursor blinking in graphics mode
+        framebuffer_timer_tick();
+        
         // Timer interrupt - preemptive scheduler
         // Only do context switch if:
         // 1. Scheduler is enabled
