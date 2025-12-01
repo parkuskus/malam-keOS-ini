@@ -656,6 +656,9 @@ static void syscall(struct InterruptFrame *frame) {
             for (uint32_t i = 0; kernel_text[i] && col < 80; i++, col++) {
                 framebuffer_write((uint8_t)row, (uint8_t)col, kernel_text[i], 0x0F, 0x00);
             }
+            
+            // CRITICAL: framebuffer_write in graphics mode already calls swap_buffer
+            // but we may need explicit swap if multiple writes happen
             break; }
         case 15: { /* yield: save context and switch to next process */
             // Convert interrupt frame to Context and save it

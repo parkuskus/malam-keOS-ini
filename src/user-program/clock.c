@@ -7,9 +7,11 @@ int main(void) {
     char buf[32];
 
     // Determine where to print (bottom right)
+    // Graphics mode: 320px / 5px per char = 64 columns
+    // 200px / 8px per char = 25 rows
     const uint32_t row = 24; // last text row (0-based)
     const uint32_t len = 8; // HH:MM:SS
-    const uint32_t col = 80 - len;
+    const uint32_t col = 64 - len; // 64 columns in graphics mode, not 80
 
     // Initial read
     syscall_read_cmos(&dt);

@@ -69,4 +69,7 @@ void fb_scrollback_scroll_up(void);    // Scroll view up (see older content)
 void fb_scrollback_scroll_down(void);  // Scroll view down (see newer content)
 void fb_scrollback_handle_key(uint8_t scancode);
 
+// Graphics mode control
+void framebuffer_enable_graphics_mode(void);
+
 #endif
