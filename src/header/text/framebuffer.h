@@ -59,6 +59,8 @@ void fb_puts(uint8_t *row, uint8_t *col, const char *str, uint8_t color);
 
 void puts(const char *str, uint32_t len, uint8_t color) ;
 
+void puts_bg(const char *str, uint32_t len, uint8_t fg_color, uint8_t bg_color);
+
 void putchar(char c, uint8_t color);
 
 void fb_put_hex(uint8_t *row, uint8_t *col, uint32_t val, uint8_t attr);
@@ -68,6 +70,7 @@ void fb_scrollback_init(void);
 void fb_scrollback_scroll_up(void);    // Scroll view up (see older content)
 void fb_scrollback_scroll_down(void);  // Scroll view down (see newer content)
 void fb_scrollback_handle_key(uint8_t scancode);
+bool fb_is_in_scrollback(void);        // Check if currently viewing scrollback
 
 // Graphics mode control
 void framebuffer_enable_graphics_mode(void);

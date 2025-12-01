@@ -1,10 +1,10 @@
 // command-shell.c
-#include "header/filesystem/ext2.h"
-#include "command-shell.h"
-#include "header/process/process.h"
 #include <stdbool.h>
 #include <stdint.h>
 #include <stddef.h>
+#include "header/filesystem/ext2.h"
+#include "command-shell.h"
+#include "header/process/process.h"
 
 #define BLOCK_COUNT 16
 
@@ -19,6 +19,39 @@ static bool pipeline_capture_mode = false;
 // Pipeline input buffer  
 static const char *pipeline_input_buffer = NULL;
 static uint32_t pipeline_input_pos = 0;
+
+// Command history (stores last 20 commands)
+#define HISTORY_SIZE 20
+#define MAX_CMD_LEN 512
+static char command_history[HISTORY_SIZE][MAX_CMD_LEN];
+static int history_count = 0;  // Total commands added (can exceed HISTORY_SIZE)
+static int history_index = 0;  // Current position when navigating
+
+void add_to_history(const char *cmd) {
+    if (cmd[0] == '\0') return;  // Don't add empty commands
+    
+    // Calculate actual slot (circular buffer)
+    int slot = history_count % HISTORY_SIZE;
+    
+    // Copy command to history
+    int i = 0;
+    while (cmd[i] && i < MAX_CMD_LEN - 1) {
+        command_history[slot][i] = cmd[i];
+        i++;
+    }
+    command_history[slot][i] = '\0';
+    
+    history_count++;
+    history_index = history_count;  // Reset to newest
+}
+
+const char* get_history_at(int index) {
+    if (history_count == 0) return NULL;
+    if (index < 0 || index >= history_count) return NULL;
+    
+    int slot = index % HISTORY_SIZE;
+    return command_history[slot];
+}
 
 void syscall(uint32_t eax, uint32_t ebx, uint32_t ecx, uint32_t edx) {
     __asm__ volatile("mov %0, %%ebx" : : "r"(ebx));
@@ -108,6 +141,28 @@ void syscall_puts(const char *s, uint32_t len, uint32_t color) {
     }
 }
 
+void syscall_puts_slow(const char *s, uint32_t len, uint32_t color) {
+    if (pipeline_capture_mode) {
+        // Capture to buffer instead of screen
+        for (uint32_t i = 0; i < len && pipeline_output_len < sizeof(pipeline_output_buffer) - 1; i++) {
+            pipeline_output_buffer[pipeline_output_len++] = s[i];
+        }
+    } else {
+        syscall(6, (uint32_t)s, len, color);
+        // Add delay for scrolling effect
+        volatile int delay = 0;
+        for (volatile int j = 0; j < 10000000; j++) {
+            delay++;
+        }
+    }
+}
+
+void syscall_puts_bg(const char *s, uint32_t len, uint32_t fg_color, uint32_t bg_color) {
+    // Pack fg and bg colors into edx: low byte = fg, high byte = bg
+    uint32_t color_packed = (fg_color & 0xFF) | ((bg_color & 0xFF) << 8);
+    syscall(19, (uint32_t)s, len, color_packed);
+}
+
 void syscall_clear_screen(void) {
     syscall(8, 0, 0, 0);
 }
@@ -165,6 +220,15 @@ void user_puts(const char *s) {
     syscall_puts(s, strlen_local(s), 0xF);
 }
 
+void user_puts_color(const char *s, uint8_t color) {
+    syscall_puts(s, strlen_local(s), color);
+}
+
+void println_color(const char *s, uint8_t color) {
+    syscall_puts(s, strlen_local(s), color);
+    syscall_puts("\n", 1, color);
+}
+
 void user_putln(const char *s) {
     user_puts(s);
     syscall_puts("\n", 1, 0xF);
@@ -172,6 +236,8 @@ void user_putln(const char *s) {
 
 int read_line(char *buf, int maxlen) {
     int i = 0;
+    int temp_history_index = history_count;  // Start at newest (after all history)
+    
     while (i < maxlen - 1) {
         char c = syscall_getchar();
         
@@ -188,7 +254,249 @@ int read_line(char *buf, int maxlen) {
         
         if (c == '\r') continue;
         if (c == '\n') break;
-        if (c == '\t') continue;  // Ignore tab for now
+        
+        // Handle Tab - autocomplete
+        if (c == '\t') {
+            buf[i] = '\0';  // Null terminate for processing
+            
+            // Find last word (command or filename)
+            int word_start = i;
+            while (word_start > 0 && buf[word_start - 1] != ' ') {
+                word_start--;
+            }
+            
+            char partial[256];
+            int partial_len = 0;
+            for (int j = word_start; j < i; j++) {
+                partial[partial_len++] = buf[j];
+            }
+            partial[partial_len] = '\0';
+            
+            // If this is the first word, try to autocomplete command
+            if (word_start == 0) {
+                const char *commands[] = {"ls", "cd", "cat", "mkdir", "rm", "cp", "mv", "exec", "ps", "kill", "clear", "find", "grep", "echo", "pwd", "exit", "quit", "clock", "meow", "dog", "bear", "bunny", "fish", "heart", "penguin", "buddha", NULL};
+                const char *match = NULL;
+                int match_count = 0;
+                
+                for (int j = 0; commands[j]; j++) {
+                    // Check if command starts with partial
+                    int matches = 1;
+                    for (int k = 0; k < partial_len; k++) {
+                        if (commands[j][k] == '\0' || commands[j][k] != partial[k]) {
+                            matches = 0;
+                            break;
+                        }
+                    }
+                    if (matches) {
+                        match = commands[j];
+                        match_count++;
+                        if (match_count > 1) break;  // Multiple matches
+                    }
+                }
+                
+                // Auto-complete if exactly one match
+                if (match_count == 1) {
+                    // Complete the command
+                    int match_len = 0;
+                    while (match[match_len]) match_len++;
+                    
+                    for (int j = partial_len; j < match_len && i < maxlen - 1; j++) {
+                        buf[i] = match[j];
+                        syscall_putchar(match[j], 0xF);
+                        i++;
+                    }
+                } else if (match_count > 1) {
+                    // Multiple matches - show all possibilities
+                    syscall_putchar('\n', 0xF);
+                    for (int j = 0; commands[j]; j++) {
+                        int matches = 1;
+                        for (int k = 0; k < partial_len; k++) {
+                            if (commands[j][k] == '\0' || commands[j][k] != partial[k]) {
+                                matches = 0;
+                                break;
+                            }
+                        }
+                        if (matches) {
+                            syscall_puts(commands[j], strlen_local(commands[j]), 0x0B);
+                            syscall_puts("  ", 2, 0xF);
+                        }
+                    }
+                    syscall_putchar('\n', 0xF);
+                    // Re-print prompt and partial input
+                    syscall_puts(cwd, strlen_local(cwd), 0x0A);
+                    syscall_puts(" $ ", 3, 0x0F);
+                    for (int j = 0; j < i; j++) {
+                        syscall_putchar(buf[j], 0xF);
+                    }
+                }
+            } else {
+                // Try to autocomplete file/directory name in current directory
+                // Need to use a different buffer since shared_buffer will hold the results
+                static uint8_t autocomplete_result_buf[2048];
+                static char autocomplete_path[256];
+                
+                int len = strlen_local(cwd);
+                for (int j = 0; j < len && j < 255; j++)
+                    autocomplete_path[j] = cwd[j];
+                autocomplete_path[len] = '\0';
+                
+                struct EXT2DriverRequest req = {
+                    .buf = autocomplete_result_buf,
+                    .name = autocomplete_path,
+                    .name_len = len,
+                    .buffer_size = sizeof(autocomplete_result_buf)
+                };
+                
+                int8_t ret = syscall_readdir(&req);
+                
+                if (ret == 0) {
+                    struct Ext2DirEntry *entries = (struct Ext2DirEntry *)autocomplete_result_buf;
+                    const char *match = NULL;
+                    int match_count = 0;
+                    int match_idx = -1;
+                    
+                    // First pass: count matches
+                    for (int j = 0; j < 31; j++) {
+                        if (entries[j].inode == 0) continue;
+                        if (entries[j].name_len == 0) continue;
+                        
+                        // Skip . and ..
+                        if (entries[j].name[0] == '.' && 
+                            (entries[j].name_len == 1 || 
+                             (entries[j].name_len == 2 && entries[j].name[1] == '.')))
+                            continue;
+                        
+                        // Check if name starts with partial
+                        int matches = 1;
+                        for (int k = 0; k < partial_len && k < (int)entries[j].name_len; k++) {
+                            if (entries[j].name[k] != partial[k]) {
+                                matches = 0;
+                                break;
+                            }
+                        }
+                        
+                        if (matches) {
+                            match = entries[j].name;
+                            match_idx = j;
+                            match_count++;
+                        }
+                    }
+                    
+                    // Auto-complete if exactly one match
+                    if (match_count == 1 && match != NULL && match_idx >= 0) {
+                        int match_len = entries[match_idx].name_len;
+                        if (match_len > FS_MAX_FILENAME) match_len = FS_MAX_FILENAME;
+                        
+                        for (int j = partial_len; j < match_len && i < maxlen - 1; j++) {
+                            buf[i] = match[j];
+                            syscall_putchar(match[j], 0xF);
+                            i++;
+                        }
+                    } else if (match_count > 1) {
+                        // Multiple matches - show all possibilities
+                        syscall_putchar('\n', 0xF);
+                        for (int j = 0; j < 31; j++) {
+                            if (entries[j].inode == 0) continue;
+                            if (entries[j].name_len == 0) continue;
+                            
+                            // Skip . and ..
+                            if (entries[j].name[0] == '.' && 
+                                (entries[j].name_len == 1 || 
+                                 (entries[j].name_len == 2 && entries[j].name[1] == '.')))
+                                continue;
+                            
+                            // Check if name starts with partial
+                            int matches = 1;
+                            for (int k = 0; k < partial_len && k < (int)entries[j].name_len; k++) {
+                                if (entries[j].name[k] != partial[k]) {
+                                    matches = 0;
+                                    break;
+                                }
+                            }
+                            
+                            if (matches) {
+                                // Color: directories in blue, files in white
+                                uint8_t color = (entries[j].file_type == 2) ? 0x09 : 0x0F;
+                                syscall_puts(entries[j].name, entries[j].name_len, color);
+                                syscall_puts("  ", 2, 0xF);
+                            }
+                        }
+                        syscall_putchar('\n', 0xF);
+                        // Re-print prompt and partial input
+                        syscall_puts(cwd, strlen_local(cwd), 0x0A);
+                        syscall_puts(" $ ", 3, 0xF);
+                        for (int j = 0; j < i; j++) {
+                            syscall_putchar(buf[j], 0xF);
+                        }
+                    }
+                }
+            }
+            continue;
+        }
+        
+        // Handle arrow up (0x10) - previous command
+        if (c == 0x10) {
+            if (temp_history_index > 0 && history_count > 0) {
+                // Calculate the oldest available command
+                int oldest = (history_count > HISTORY_SIZE) ? (history_count - HISTORY_SIZE) : 0;
+                
+                if (temp_history_index > oldest) {
+                    temp_history_index--;
+                    const char *cmd = get_history_at(temp_history_index);
+                    
+                    if (cmd) {
+                        // Clear current line
+                        while (i > 0) {
+                            syscall_putchar('\b', 0xF);
+                            syscall_putchar(' ', 0xF);
+                            syscall_putchar('\b', 0xF);
+                            i--;
+                        }
+                        
+                        // Copy and display history command
+                        i = 0;
+                        while (cmd[i] && i < maxlen - 1) {
+                            buf[i] = cmd[i];
+                            syscall_putchar(cmd[i], 0xF);
+                            i++;
+                        }
+                    }
+                }
+            }
+            continue;
+        }
+        
+        // Handle arrow down (0x11) - next command
+        if (c == 0x11) {
+            if (temp_history_index < history_count) {
+                temp_history_index++;
+                
+                // Clear current line
+                while (i > 0) {
+                    syscall_putchar('\b', 0xF);
+                    syscall_putchar(' ', 0xF);
+                    syscall_putchar('\b', 0xF);
+                    i--;
+                }
+                
+                if (temp_history_index < history_count) {
+                    // Show next command from history
+                    const char *cmd = get_history_at(temp_history_index);
+                    if (cmd) {
+                        i = 0;
+                        while (cmd[i] && i < maxlen - 1) {
+                            buf[i] = cmd[i];
+                            syscall_putchar(cmd[i], 0xF);
+                            i++;
+                        }
+                    }
+                } else {
+                    // At newest - clear line
+                    i = 0;
+                }
+            }
+            continue;
+        }
         
         if (c == '\b') {
             // Only allow backspace if we have characters to delete
@@ -207,6 +515,12 @@ int read_line(char *buf, int maxlen) {
     }
     buf[i] = '\0';
     syscall_putchar('\n', 0xF);
+    
+    // Add to history if not empty
+    if (i > 0) {
+        add_to_history(buf);
+    }
+    
     return i;
 }
 
@@ -276,14 +590,16 @@ int builtin_ls(char **argv, int argc) {
 
     for (int i = 0; i < 96; i++) {
         if (entries[i].inode != 0) {
+            // Directory: black text on blue background, File: blue text on black background
+            uint8_t fg = (entries[i].file_type == 2) ? 0x00 : 0x09;
+            uint8_t bg = (entries[i].file_type == 2) ? 0x09 : 0x00;
+            
             for (int j = 0; j < entries[i].name_len; j++) {
-                syscall_putchar(entries[i].name[j], 0x0F);
+                name_buf[j] = entries[i].name[j];
             }
-
-            if (entries[i].file_type == 2) {
-                syscall_putchar('/', 0x0E);
-            }
-
+            
+            syscall_puts_bg(name_buf, entries[i].name_len, fg, bg);
+            
             print("  ");
         }
     }
@@ -293,7 +609,7 @@ int builtin_ls(char **argv, int argc) {
 
 int builtin_cd(char **argv, int argc) {
     if (argc < 2) {
-        println("Usage: cd <dir>");
+        println_color("Usage: cd <dir>", 0x0E);
         return -1;
     }
 
@@ -353,7 +669,7 @@ int builtin_pwd(char **argv, int argc) {
 
 int builtin_mkdir(char **argv, int argc) {
     if (argc < 2) {
-        println("Usage: mkdir <name>");
+        println_color("Usage: mkdir <name>", 0x0E);
         return -1;
     }
 
@@ -385,7 +701,7 @@ int builtin_mkdir(char **argv, int argc) {
 
 int builtin_cat(char **argv, int argc) {
     if (argc < 2) {
-        println("Usage: cat <file>");
+        println_color("Usage: cat <file>", 0x0E);
         return -1;
     }
 
@@ -420,7 +736,7 @@ int builtin_cat(char **argv, int argc) {
 
 int builtin_rm(char **argv, int argc) {
     if (argc < 2) {
-        println("Usage: rm <name>");
+        println_color("Usage: rm <name>", 0x0E);
         return -1;
     }
 
@@ -458,7 +774,7 @@ int builtin_echo(char **argv, int argc) {
 
 int builtin_cp(char **argv, int argc) {
     if (argc < 3) {
-        println("Usage: cp <source> <dest>");
+        println_color("Usage: cp <source> <dest>", 0x0E);
         return -1;
     }
 
@@ -511,7 +827,7 @@ int builtin_cp(char **argv, int argc) {
 
 int builtin_mv(char **argv, int argc) {
     if (argc < 3) {
-        println("Usage: mv <source> <dest>");
+        println_color("Usage: mv <source> <dest>", 0x0E);
         return -1;
     }
 
@@ -707,7 +1023,7 @@ int builtin_exit(char **argv, int argc) {
 
 int builtin_grep(char **argv, int argc) {
     if (argc < 2) {
-        println("Usage: grep <pattern> [file]");
+        println_color("Usage: grep <pattern> [file]", 0x0E);
         return -1;
     }
 
@@ -804,7 +1120,7 @@ int builtin_grep(char **argv, int argc) {
 
 int builtin_exec(char **argv, int argc) {
     if (argc < 2) {
-        println("Usage: exec <path>");
+        println_color("Usage: exec <path>", 0x0E);
         return -1;
     }
 
@@ -911,7 +1227,7 @@ int builtin_ps(char **argv, int argc) {
 
 int builtin_kill(char **argv, int argc) {
     if (argc < 2) {
-        println("Usage: kill <pid>");
+        println_color("Usage: kill <pid>", 0x0E);
         return -1;
     }
 
@@ -932,9 +1248,135 @@ int builtin_kill(char **argv, int argc) {
     return (res == 0) ? 0 : -1;
 }
 
+// Execute a shell script (.sh file)
+int builtin_exec_script(char **argv, int argc) {
+    if (argc < 1) {
+        println("exec_script: no script file specified");
+        return -1;
+    }
+    
+    // Read the script file
+    char full_path[MAX_PATH_LEN];
+    make_path(argv[0], full_path);
+    
+    struct EXT2DriverRequest req = {
+        .buf = &shared_buffer,
+        .name = "\0",
+        .buffer_size = sizeof(shared_buffer)
+    };
+    strcpy_local(req.name, full_path);
+    
+    int8_t ret = syscall_read(&req);
+    if (ret != 0) {
+        syscall_puts("exec_script: cannot read file '", 31, 0x0C);
+        syscall_puts(argv[0], strlen_local(argv[0]), 0x0C);
+        syscall_puts("'\n", 2, 0x0C);
+        return -1;
+    }
+    
+    // Execute each line as a command
+    char *script = (char *)&shared_buffer;
+    char line_buf[512];
+    int line_pos = 0;
+    int script_pos = 0;
+    
+    while (script_pos < (int)sizeof(shared_buffer) && script[script_pos] != '\0') {
+        char ch = script[script_pos++];
+        
+        if (ch == '\n' || ch == '\r') {
+            if (line_pos > 0) {
+                line_buf[line_pos] = '\0';
+                
+                // Skip empty lines and comments
+                if (line_buf[0] != '\0' && line_buf[0] != '#') {
+                    // Parse and execute the line
+                    char *line_argv[16];
+                    int line_argc = 0;
+                    
+                    // Simple tokenization by spaces
+                    int token_start = 0;
+                    int token_len = 0;
+                    static char token_buf[16][128];
+                    
+                    for (int i = 0; i <= line_pos; i++) {
+                        if (i == line_pos || line_buf[i] == ' ' || line_buf[i] == '\t') {
+                            if (token_len > 0) {
+                                for (int j = 0; j < token_len; j++) {
+                                    token_buf[line_argc][j] = line_buf[token_start + j];
+                                }
+                                token_buf[line_argc][token_len] = '\0';
+                                line_argv[line_argc] = token_buf[line_argc];
+                                line_argc++;
+                                if (line_argc >= 16) break;
+                                token_len = 0;
+                            }
+                            token_start = i + 1;
+                        } else {
+                            token_len++;
+                        }
+                    }
+                    
+                    // Execute the command
+                    if (line_argc > 0) {
+                        run_command(line_argv, line_argc);
+                    }
+                }
+                line_pos = 0;
+            }
+        } else {
+            if (line_pos < 511) {
+                line_buf[line_pos++] = ch;
+            }
+        }
+    }
+    
+    // Execute last line if it doesn't end with newline
+    if (line_pos > 0) {
+        line_buf[line_pos] = '\0';
+        if (line_buf[0] != '\0' && line_buf[0] != '#') {
+            char *line_argv[16];
+            int line_argc = 0;
+            
+            int token_start = 0;
+            int token_len = 0;
+            static char token_buf2[16][128];
+            
+            for (int i = 0; i <= line_pos; i++) {
+                if (i == line_pos || line_buf[i] == ' ' || line_buf[i] == '\t') {
+                    if (token_len > 0) {
+                        for (int j = 0; j < token_len; j++) {
+                            token_buf2[line_argc][j] = line_buf[token_start + j];
+                        }
+                        token_buf2[line_argc][token_len] = '\0';
+                        line_argv[line_argc] = token_buf2[line_argc];
+                        line_argc++;
+                        if (line_argc >= 16) break;
+                        token_len = 0;
+                    }
+                    token_start = i + 1;
+                } else {
+                    token_len++;
+                }
+            }
+            
+            if (line_argc > 0) {
+                run_command(line_argv, line_argc);
+            }
+        }
+    }
+    
+    return 0;
+}
+
 
 int run_command(char **argv, int argc) {
     if (argc == 0) return 0;
+    
+    // Check if command is a .sh file to execute as script
+    int cmd_len = strlen_local(argv[0]);
+    if (cmd_len > 3 && argv[0][cmd_len-3] == '.' && argv[0][cmd_len-2] == 's' && argv[0][cmd_len-1] == 'h') {
+        return builtin_exec_script(argv, argc);
+    }
 
     if (strcmp_local(argv[0], "ls") == 0) return builtin_ls(argv, argc);
     if (strcmp_local(argv[0], "cd") == 0) return builtin_cd(argv, argc);
@@ -961,9 +1403,93 @@ int run_command(char **argv, int argc) {
         return builtin_exec(exec_argv, 2);
     }
     
-    if (strcmp_local(argv[0], "exit") == 0) {
-        println("bye!");
-        return 0;  // Fixed: added return
+    if (strcmp_local(argv[0], "meow") == 0) {
+        // Print cute cat ASCII art in pink
+        syscall_puts("  /\\_/\\  \n", 10, 0x0D);
+        syscall_puts(" ( o.o ) \n", 10, 0x0D);
+        syscall_puts("  > ^ <  \n", 10, 0x0D);
+        return 0;
+    }
+    
+    if (strcmp_local(argv[0], "dog") == 0) {
+        // Print cute dog ASCII art in yellow
+        syscall_puts("  / \\__\n", 10, 0x0E);
+        syscall_puts(" (    @\\___\n", 14, 0x0E);
+        syscall_puts(" /         O\n", 14, 0x0E);
+        syscall_puts("/   (_____/\n", 13, 0x0E);
+        syscall_puts("/_____/   U\n", 13, 0x0E);
+        return 0;
+    }
+    
+    if (strcmp_local(argv[0], "bear") == 0) {
+        // Print cute bear ASCII art in brown/yellow
+        syscall_puts("    (c\\ __ /d)\n", 16, 0x06);
+        syscall_puts("    \\( o_o)/\n", 14, 0x06);
+        syscall_puts("    /(   )\\\n", 13, 0x06);
+        syscall_puts("      w w\n", 11, 0x06);
+        return 0;
+    }
+    
+    if (strcmp_local(argv[0], "bunny") == 0) {
+        // Print cute bunny ASCII art in white
+        syscall_puts("   (\\(\\  \n", 10, 0x0F);
+        syscall_puts("  ( -.-)  \n", 11, 0x0F);
+        syscall_puts("  o_(\")(\")\n", 11, 0x0F);
+        return 0;
+    }
+    
+    if (strcmp_local(argv[0], "fish") == 0) {
+        // Print cute fish ASCII art in cyan
+        syscall_puts("  ><(((*>\n", 11, 0x0B);
+        return 0;
+    }
+    
+    if (strcmp_local(argv[0], "heart") == 0) {
+        // Print heart ASCII art in red
+        syscall_puts("   _   _\n", 10, 0x0C);
+        syscall_puts(" / \\_/ \\\n", 10, 0x0C);
+        syscall_puts(" \\     /\n", 10, 0x0C);
+        syscall_puts("  \\   /\n", 9, 0x0C);
+        syscall_puts("   \\_/\n", 8, 0x0C);
+        return 0;
+    }
+    
+    if (strcmp_local(argv[0], "penguin") == 0) {
+        // Print cute penguin ASCII art
+        syscall_puts("    _~_\n", 9, 0x0F);
+        syscall_puts("  (o o)\n", 9, 0x0F);
+        syscall_puts(" /  V  \\\n", 10, 0x0F);
+        syscall_puts("/(  _  )\\\n", 11, 0x0F);
+        syscall_puts("  ^^ ^^\n", 9, 0x0F);
+        return 0;
+    }
+    
+    if (strcmp_local(argv[0], "buddha") == 0) {
+        // Print Buddha ASCII art in yellow/gold with scrolling effect
+        syscall_clear_screen();
+        syscall_puts_slow("\n", 1, 0x0E);
+        syscall_puts_slow("\n", 1, 0x0E);
+        syscall_puts_slow("\n", 1, 0x0E);
+        syscall_puts_slow("                                      _\n", 40, 0x0E);
+        syscall_puts_slow("                                   _ooOoo_\n", 43, 0x0E);
+        syscall_puts_slow("                                  o8888888o\n", 44, 0x0E);
+        syscall_puts_slow("                                  88\" . \"88\n", 44, 0x0E);
+        syscall_puts_slow("                                  (| -_- |)\n", 44, 0x0E);
+        syscall_puts_slow("                                  O\\  =  /O\n", 44, 0x0E);
+        syscall_puts_slow("                               ____/`---'\\____\n", 49, 0x0E);
+        syscall_puts_slow("                           .'  \\\\|     |//  `.\n", 49, 0x0E);
+        syscall_puts_slow("                          /  \\\\|||  :  |||//  \\\n", 50, 0x0E);
+        syscall_puts_slow("                         /  _||||| -:- |||||_  \\\n", 51, 0x0E);
+        syscall_puts_slow("                         |   | \\\\\\  -  /'| |   |\n", 51, 0x0E);
+        syscall_puts_slow("                         | \\_|  `\\`---'//  |_/ |\n", 51, 0x0E);
+        syscall_puts_slow("                         \\  .-\\__ `-. -'__/-.  /\n", 51, 0x0E);
+        syscall_puts_slow("                       ___`. .'  /--.--\\  `. .'___\n", 55, 0x0E);
+        syscall_puts_slow("                  .\"\" '<  `.___\\_<|>_/___.' _> \\\"\".\n", 56, 0x0E);
+        syscall_puts_slow("                 | | :  `- \\`. ;`. _/; .'/ /  .' ; |\n", 57, 0x0E);
+        syscall_puts_slow("                 \\  \\ `-.   \\_\\_`. _.'_/_/  -' _.' /\n", 57, 0x0E);
+        syscall_puts_slow("       ===========`-.`___`-.__ \\ \\___  /__.-'_.'_.-'================\n", 70, 0x0E);
+        syscall_puts_slow("                                                                      \n", 72, 0x00);
+        return 0;
     }
 
     println("Unknown command");
