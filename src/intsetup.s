@@ -46,12 +46,10 @@ segment_register_setup:
     pop eax
     popf
 
-    ; CRITICAL FIX: Pass POINTER to InterruptFrame on stack (not by value)
-    ; ESP points to start of InterruptFrame struct
-    ; Push ESP as argument (cdecl: argument on stack)
-    push esp                     ; Push address of InterruptFrame
+    ; Use the current esp as base stack frame, this is only for main_interrupt_handler()
+    mov  ebp, esp 
+    ; Call the C function
     call main_interrupt_handler
-    add esp, 4                   ; Clean up argument (cdecl caller cleans)
 
     ; Restore general-purpose & index register
     popad   ; Note: This instruction is not fully symmetric with pushad. $esp value is skipped

@@ -49,22 +49,30 @@ static bool write_block(uint32_t lba, const void *buf) { return disk_write_block
  * ========================================================= */
 static const uint8_t FS_SIGNATURE[8] = { 'I','F','2','1','3','0','F','S' };
 
-bool is_empty_storage(void) {
-    uint8_t blk[FS_BLOCK_SIZE];
-    if (!read_block(0, blk)) return true;
-    for (int i=0;i<8;i++) if (blk[i] != FS_SIGNATURE[i]) return true;
-    return false;
-}
-
 /* =========================================================
  *  Superblock cache
  * ========================================================= */
 static struct Ext2Superblock g_sb;
+
+/* Shared buffers to prevent stack overflow - separate buffers to avoid nesting conflicts */
+#define ENTRIES_PER_BLOCK (FS_BLOCK_SIZE / sizeof(struct Ext2DirEntry))
+static struct Ext2DirEntry g_dir_entry_buffer[ENTRIES_PER_BLOCK];  // 512 bytes - for directory operations
+static uint32_t g_indirect_block_buffer[FS_BLOCK_SIZE / sizeof(uint32_t)];  // 512 bytes - for indirect blocks
+static uint8_t g_inode_io_buffer[FS_BLOCK_SIZE];  // 512 bytes - for inode read/write ONLY
+static uint8_t g_bitmap_buffer[FS_BLOCK_SIZE];    // 512 bytes - for bitmap operations ONLY
+static uint8_t g_file_io_buffer[FS_BLOCK_SIZE];   // 512 bytes - for file read/write ONLY
+static uint8_t g_general_buffer[FS_BLOCK_SIZE];   // 512 bytes - for misc operations (format, mount, etc)
+
+bool is_empty_storage(void) {
+    if (!read_block(0, g_general_buffer)) return true;
+    for (int i=0;i<8;i++) if (g_general_buffer[i] != FS_SIGNATURE[i]) return true;
+    return false;
+}
+
 static bool save_super(void) {
-    uint8_t sbblk[FS_BLOCK_SIZE];
-    memset_local(sbblk, 0, sizeof sbblk);
-    memcpy_local(sbblk, &g_sb, sizeof g_sb);
-    return write_block(1, sbblk);
+    memset_local(g_general_buffer, 0, FS_BLOCK_SIZE);
+    memcpy_local(g_general_buffer, &g_sb, sizeof g_sb);
+    return write_block(1, g_general_buffer);
 }
 
 /* =========================================================
@@ -116,17 +124,15 @@ static void inode_block_and_offset(uint32_t ino, uint32_t *out_lba, uint32_t *ou
 }
 static bool load_inode(uint32_t ino, struct Ext2Inode *out) {
     uint32_t lba, off; inode_block_and_offset(ino, &lba, &off);
-    uint8_t blk[FS_BLOCK_SIZE];
-    if (!read_block(lba, blk)) return false;
-    memcpy_local(out, blk + off, sizeof(*out));
+    if (!read_block(lba, g_inode_io_buffer)) return false;
+    memcpy_local(out, g_inode_io_buffer + off, sizeof(*out));
     return true;
 }
 static bool store_inode(uint32_t ino, const struct Ext2Inode *in) {
     uint32_t lba, off; inode_block_and_offset(ino, &lba, &off);
-    uint8_t blk[FS_BLOCK_SIZE];
-    if (!read_block(lba, blk)) return false;
-    memcpy_local(blk + off, in, sizeof(*in));
-    return write_block(lba, blk);
+    if (!read_block(lba, g_inode_io_buffer)) return false;
+    memcpy_local(g_inode_io_buffer + off, in, sizeof(*in));
+    return write_block(lba, g_inode_io_buffer);
 }
 
 /* =========================================================
@@ -152,11 +158,10 @@ static uint32_t get_file_block_lba(struct Ext2Inode *inode, uint32_t block_index
         if (inode->single_indirect == 0) return 0;  /* No indirect block allocated */
         
         /* Read the indirect block */
-        uint32_t indirect_block[PTRS_PER_BLOCK];
-        if (!read_block(inode->single_indirect, indirect_block)) return 0;
+        if (!read_block(inode->single_indirect, g_indirect_block_buffer)) return 0;
         
         uint32_t indirect_index = block_index - indirect_start;
-        return indirect_block[indirect_index];
+        return g_indirect_block_buffer[indirect_index];
     }
     
     /* Beyond single indirect - not supported yet */
@@ -196,14 +201,13 @@ static uint32_t allocate_file_block(struct Ext2Inode *inode, uint32_t block_inde
         }
         
         /* Read indirect block */
-        uint32_t indirect_block[PTRS_PER_BLOCK];
-        if (!read_block(inode->single_indirect, indirect_block)) return 0;
+        if (!read_block(inode->single_indirect, g_indirect_block_buffer)) return 0;
         
         uint32_t indirect_index = block_index - indirect_start;
         
         /* Check if data block already allocated */
-        if (indirect_block[indirect_index] != 0) {
-            return indirect_block[indirect_index];
+        if (g_indirect_block_buffer[indirect_index] != 0) {
+            return g_indirect_block_buffer[indirect_index];
         }
         
         /* Allocate new data block */
@@ -212,8 +216,8 @@ static uint32_t allocate_file_block(struct Ext2Inode *inode, uint32_t block_inde
         zero_block(data_lba);
         
         /* Update indirect block */
-        indirect_block[indirect_index] = data_lba;
-        if (!write_block(inode->single_indirect, indirect_block)) return 0;
+        g_indirect_block_buffer[indirect_index] = data_lba;
+        if (!write_block(inode->single_indirect, g_indirect_block_buffer)) return 0;
         
         inode->blocks++;
         return data_lba;
@@ -255,13 +259,12 @@ static bool free_block(uint32_t lba) {
     uint32_t seg      = lba / 4096u;
     uint32_t localbit = lba % 4096u;
 
-    uint8_t bm[FS_BLOCK_SIZE];
-    if (!bbm_load_seg(seg, bm)) return false;
+    if (!bbm_load_seg(seg, g_bitmap_buffer)) return false;
 
-    if (!bitop_test(bm, localbit)) return true; /* already free */
-    bitop_setclr(bm, localbit, false);
+    if (!bitop_test(g_bitmap_buffer, localbit)) return true; /* already free */
+    bitop_setclr(g_bitmap_buffer, localbit, false);
 
-    if (!bbm_save_seg(seg, bm)) return false;
+    if (!bbm_save_seg(seg, g_bitmap_buffer)) return false;
     g_sb.free_blocks++;
     return save_super();
 }
@@ -273,12 +276,11 @@ static bool alloc_inode(uint32_t *out_ino) {
         uint32_t seg = bit / 4096u;
         uint32_t loc = bit % 4096u;
 
-        uint8_t ib[FS_BLOCK_SIZE];
-        if (!ibm_load_seg(seg, ib)) return false;
+        if (!ibm_load_seg(seg, g_bitmap_buffer)) return false;
 
-        if (!bitop_test(ib, loc)) {
-            bitop_setclr(ib, loc, true);
-            if (!ibm_save_seg(seg, ib)) return false;
+        if (!bitop_test(g_bitmap_buffer, loc)) {
+            bitop_setclr(g_bitmap_buffer, loc, true);
+            if (!ibm_save_seg(seg, g_bitmap_buffer)) return false;
 
             if (g_sb.free_inodes) g_sb.free_inodes--;
             if (!save_super()) return false;
@@ -297,13 +299,12 @@ static bool free_inode(uint32_t ino) {
     uint32_t seg = bit / 4096u;
     uint32_t loc = bit % 4096u;
 
-    uint8_t ib[FS_BLOCK_SIZE];
-    if (!ibm_load_seg(seg, ib)) return false;
+    if (!ibm_load_seg(seg, g_bitmap_buffer)) return false;
 
-    if (!bitop_test(ib, loc)) return true; /* already free */
-    bitop_setclr(ib, loc, false);
+    if (!bitop_test(g_bitmap_buffer, loc)) return true; /* already free */
+    bitop_setclr(g_bitmap_buffer, loc, false);
 
-    if (!ibm_save_seg(seg, ib)) return false;
+    if (!ibm_save_seg(seg, g_bitmap_buffer)) return false;
     g_sb.free_inodes++;
     return save_super();
 }
@@ -311,21 +312,18 @@ static bool free_inode(uint32_t ino) {
 /* =========================================================
  *  Directory helpers
  * ========================================================= */
-#define ENTRIES_PER_BLOCK (FS_BLOCK_SIZE / sizeof(struct Ext2DirEntry))
-
 static bool dir_is_empty(uint32_t dir_ino) {
     struct Ext2Inode di;
     if (!load_inode(dir_ino, &di)) return false;
     for (int i=0;i<FS_MAX_DIRECT_PTRS;i++) {
         uint32_t lba = di.direct[i];
         if (!lba) continue;
-        struct Ext2DirEntry entries[ENTRIES_PER_BLOCK];
-        if (!read_block(lba, entries)) return false;
+        if (!read_block(lba, g_dir_entry_buffer)) return false;
         for (uint32_t s=0;s<ENTRIES_PER_BLOCK;s++) {
-            if (entries[s].inode == 0) continue;
+            if (g_dir_entry_buffer[s].inode == 0) continue;
             /* skip . and .. */
-            if ((entries[s].name_len == 1 && entries[s].name[0]=='.') ||
-                (entries[s].name_len == 2 && entries[s].name[0]=='.' && entries[s].name[1]=='.'))
+            if ((g_dir_entry_buffer[s].name_len == 1 && g_dir_entry_buffer[s].name[0]=='.') ||
+                (g_dir_entry_buffer[s].name_len == 2 && g_dir_entry_buffer[s].name[0]=='.' && g_dir_entry_buffer[s].name[1]=='.'))
                 continue;
             return false; /* ada entry lain */
         }
@@ -342,21 +340,20 @@ static int dir_find_entry(uint32_t dir_ino, const char *name, uint32_t name_len,
     for (int i=0;i<FS_MAX_DIRECT_PTRS;i++) {
         uint32_t lba = di.direct[i];
         if (!lba) continue;
-        struct Ext2DirEntry entries[ENTRIES_PER_BLOCK];
-        if (!read_block(lba, entries)) return -1;
+        if (!read_block(lba, g_dir_entry_buffer)) return -1;
 
         for (uint32_t s=0; s<ENTRIES_PER_BLOCK; s++) {
-            if (entries[s].inode == 0) continue;
-            if (entries[s].name_len == name_len) {
+            if (g_dir_entry_buffer[s].inode == 0) continue;
+            if (g_dir_entry_buffer[s].name_len == name_len) {
                 bool match = true;
                 for (uint32_t k=0;k<name_len;k++) {
-                    if (entries[s].name[k] != name[k]) { match=false; break; }
+                    if (g_dir_entry_buffer[s].name[k] != name[k]) { match=false; break; }
                 }
                 if (match) {
                     if (out_lba)  *out_lba  = lba;
                     if (out_slot) *out_slot = s;
-                    if (out_ent)  *out_ent  = entries[s];
-                    return (int)entries[s].inode;
+                    if (out_ent)  *out_ent  = g_dir_entry_buffer[s];
+                    return (int)g_dir_entry_buffer[s].inode;
                 }
             }
         }
@@ -373,10 +370,9 @@ static bool dir_find_free_slot_or_grow(uint32_t dir_ino, uint32_t *out_lba, uint
     for (int i=0;i<FS_MAX_DIRECT_PTRS;i++) {
         uint32_t lba = di.direct[i];
         if (!lba) continue;
-        struct Ext2DirEntry entries[ENTRIES_PER_BLOCK];
-        if (!read_block(lba, entries)) return false;
+        if (!read_block(lba, g_dir_entry_buffer)) return false;
         for (uint32_t s=0;s<ENTRIES_PER_BLOCK;s++) {
-            if (entries[s].inode == 0) {
+            if (g_dir_entry_buffer[s].inode == 0) {
                 if (out_lba)  *out_lba = lba;
                 if (out_slot) *out_slot = s;
                 return true;
@@ -394,9 +390,8 @@ static bool dir_find_free_slot_or_grow(uint32_t dir_ino, uint32_t *out_lba, uint
             if (di.size < di.blocks * FS_BLOCK_SIZE) di.size = di.blocks * FS_BLOCK_SIZE;
             if (!store_inode(dir_ino, &di)) return false;
 
-            struct Ext2DirEntry blank[ENTRIES_PER_BLOCK];
-            memset_local(blank, 0, sizeof blank);
-            if (!write_block(nlba, blank)) return false;
+            memset_local(g_dir_entry_buffer, 0, sizeof(struct Ext2DirEntry) * ENTRIES_PER_BLOCK);
+            if (!write_block(nlba, g_dir_entry_buffer)) return false;
             if (out_lba)  *out_lba = nlba;
             if (out_slot) *out_slot = 0;
             return true;
@@ -426,22 +421,21 @@ static bool dir_add(uint32_t parent_ino,
     for (int i = 0; i < FS_MAX_DIRECT_PTRS; i++) {
         uint32_t lba = p.direct[i];
         if (!lba) continue;
-        struct Ext2DirEntry entries[ENTRIES_PER_BLOCK];
-        if (!read_block(lba, entries)) return false;
+        if (!read_block(lba, g_dir_entry_buffer)) return false;
 
         for (uint32_t s = 0; s < ENTRIES_PER_BLOCK; s++) {
-            if (entries[s].inode != 0) continue;
+            if (g_dir_entry_buffer[s].inode != 0) continue;
 
-            entries[s].inode     = child_ino;
-            entries[s].rec_len   = sizeof(struct Ext2DirEntry);
-            entries[s].name_len  = name_len;
-            entries[s].file_type = file_type;
-            for (uint32_t k = 0; k < FS_MAX_FILENAME; k++) entries[s].name[k] = 0;
-            name_copy_len(entries[s].name, name, name_len);
+            g_dir_entry_buffer[s].inode     = child_ino;
+            g_dir_entry_buffer[s].rec_len   = sizeof(struct Ext2DirEntry);
+            g_dir_entry_buffer[s].name_len  = name_len;
+            g_dir_entry_buffer[s].file_type = file_type;
+            for (uint32_t k = 0; k < FS_MAX_FILENAME; k++) g_dir_entry_buffer[s].name[k] = 0;
+            name_copy_len(g_dir_entry_buffer[s].name, name, name_len);
 
             // Verify the data before write
             
-            bool ok = write_block(lba, entries);
+            bool ok = write_block(lba, g_dir_entry_buffer);
             return ok;
         }
     }
@@ -453,21 +447,20 @@ static bool dir_add(uint32_t parent_ino,
         uint32_t new_lba;
         if (!alloc_block(&new_lba)) return false;
 
-        struct Ext2DirEntry entries[ENTRIES_PER_BLOCK];
-        memset_local(entries, 0, sizeof(entries));
+        memset_local(g_dir_entry_buffer, 0, sizeof(struct Ext2DirEntry) * ENTRIES_PER_BLOCK);
 
         p.direct[i] = new_lba;
         p.blocks   += 1;
         p.size     += FS_BLOCK_SIZE;
         if (!store_inode(parent_ino, &p)) return false;
 
-        entries[0].inode     = child_ino;
-        entries[0].rec_len   = sizeof(struct Ext2DirEntry);
-        entries[0].name_len  = name_len;
-        entries[0].file_type = file_type;
-        name_copy_len(entries[0].name, name, name_len);
+        g_dir_entry_buffer[0].inode     = child_ino;
+        g_dir_entry_buffer[0].rec_len   = sizeof(struct Ext2DirEntry);
+        g_dir_entry_buffer[0].name_len  = name_len;
+        g_dir_entry_buffer[0].file_type = file_type;
+        name_copy_len(g_dir_entry_buffer[0].name, name, name_len);
 
-        return write_block(new_lba, entries);
+        return write_block(new_lba, g_dir_entry_buffer);
     }
 
     return false;
@@ -481,13 +474,12 @@ static bool dir_remove(uint32_t dir_ino, const char *name, uint8_t name_len)
     int ino = dir_find_entry(dir_ino, name, name_len, &lba, &slot, &ent);
     if (ino < 0) return false;
 
-    struct Ext2DirEntry entries[ENTRIES_PER_BLOCK];
-    if (!read_block(lba, entries)) return false;
-    entries[slot].inode = 0;
-    entries[slot].name_len = 0;
-    entries[slot].file_type = 0;
-    memset_local(entries[slot].name, 0, FS_MAX_FILENAME);
-    return write_block(lba, entries);
+    if (!read_block(lba, g_dir_entry_buffer)) return false;
+    g_dir_entry_buffer[slot].inode = 0;
+    g_dir_entry_buffer[slot].name_len = 0;
+    g_dir_entry_buffer[slot].file_type = 0;
+    memset_local(g_dir_entry_buffer[slot].name, 0, FS_MAX_FILENAME);
+    return write_block(lba, g_dir_entry_buffer);
 }
 
 /* =========================================================
@@ -574,9 +566,9 @@ bool resolve_parent_and_basename(const char *path, uint32_t *parent_out, char *b
 bool ext2_format(uint32_t total_blocks, uint32_t total_inodes) {
     /* 1) signature LBA 0 */
     {
-        uint8_t boot[FS_BLOCK_SIZE]; memset_local(boot, 0, sizeof boot);
-        memcpy_local(boot, FS_SIGNATURE, sizeof FS_SIGNATURE);
-        if (!write_block(0, boot)) return false;
+        memset_local(g_general_buffer, 0, FS_BLOCK_SIZE);
+        memcpy_local(g_general_buffer, FS_SIGNATURE, sizeof FS_SIGNATURE);
+        if (!write_block(0, g_general_buffer)) return false;
     }
     /* 2) superblock */
     memset_local(&g_sb, 0, sizeof g_sb);
@@ -612,14 +604,14 @@ bool ext2_format(uint32_t total_blocks, uint32_t total_inodes) {
         /* mark metadata blocks */
         uint32_t used_upto = g_sb.first_data_block;     /* exclusive */
         for (uint32_t seg=0; seg<bbm_cnt; seg++) {
-            uint8_t bm[FS_BLOCK_SIZE]; memset_local(bm, 0, sizeof bm);
+            memset_local(g_bitmap_buffer, 0, FS_BLOCK_SIZE);
             uint32_t gstart = seg * 4096u;
             uint32_t gend   = gstart + 4096u; if (gend > used_upto) gend = used_upto;
             for (uint32_t b=gstart; b<gend; b++) {
                 uint32_t local = b - gstart;
-                bitop_setclr(bm, local, true);
+                bitop_setclr(g_bitmap_buffer, local, true);
             }
-            if (!bbm_save_seg(seg, bm)) return false;
+            if (!bbm_save_seg(seg, g_bitmap_buffer)) return false;
         }
 
         /* allocate 1 block for root directory data */
@@ -627,10 +619,9 @@ bool ext2_format(uint32_t total_blocks, uint32_t total_inodes) {
         {
             uint32_t seg = root_data_lba / 4096u;
             uint32_t loc = root_data_lba % 4096u;
-            uint8_t bm[FS_BLOCK_SIZE];
-            if (!bbm_load_seg(seg, bm)) return false;
-            bitop_setclr(bm, loc, true);
-            if (!bbm_save_seg(seg, bm)) return false;
+            if (!bbm_load_seg(seg, g_bitmap_buffer)) return false;
+            bitop_setclr(g_bitmap_buffer, loc, true);
+            if (!bbm_save_seg(seg, g_bitmap_buffer)) return false;
         }
 
         g_sb.free_blocks = g_sb.total_blocks - (g_sb.first_data_block + 1);
@@ -641,10 +632,9 @@ bool ext2_format(uint32_t total_blocks, uint32_t total_inodes) {
             uint32_t bit = FS_ROOT_INO - 1;
             uint32_t seg = bit / 4096u;
             uint32_t loc = bit % 4096u;
-            uint8_t ib[FS_BLOCK_SIZE];
-            if (!ibm_load_seg(seg, ib)) return false;
-            bitop_setclr(ib, loc, true);
-            if (!ibm_save_seg(seg, ib)) return false;
+            if (!ibm_load_seg(seg, g_bitmap_buffer)) return false;
+            bitop_setclr(g_bitmap_buffer, loc, true);
+            if (!ibm_save_seg(seg, g_bitmap_buffer)) return false;
 
             g_sb.free_inodes = (g_sb.total_inodes > FS_ROOT_INO) ? (g_sb.total_inodes - FS_ROOT_INO) : 0;
             if (!save_super()) return false;
@@ -661,30 +651,28 @@ bool ext2_format(uint32_t total_blocks, uint32_t total_inodes) {
 
         zero_block(root.direct[0]);
         
-        struct Ext2DirEntry ents[ENTRIES_PER_BLOCK];
-        memset_local(ents, 0, sizeof ents);
-        ents[0].inode     = FS_ROOT_INO;
-        ents[0].rec_len   = (uint16_t)sizeof(struct Ext2DirEntry);
-        ents[0].name_len  = 1;
-        ents[0].file_type = EXT2_FT_DIR;
-        strcpy_local(ents[0].name, ".");
+        memset_local(g_dir_entry_buffer, 0, sizeof(struct Ext2DirEntry) * ENTRIES_PER_BLOCK);
+        g_dir_entry_buffer[0].inode     = FS_ROOT_INO;
+        g_dir_entry_buffer[0].rec_len   = (uint16_t)sizeof(struct Ext2DirEntry);
+        g_dir_entry_buffer[0].name_len  = 1;
+        g_dir_entry_buffer[0].file_type = EXT2_FT_DIR;
+        strcpy_local(g_dir_entry_buffer[0].name, ".");
 
-        ents[1].inode     = FS_ROOT_INO;
-        ents[1].rec_len   = (uint16_t)sizeof(struct Ext2DirEntry);
-        ents[1].name_len  = 2;
-        ents[1].file_type = EXT2_FT_DIR;
-        strcpy_local(ents[1].name, "..");
+        g_dir_entry_buffer[1].inode     = FS_ROOT_INO;
+        g_dir_entry_buffer[1].rec_len   = (uint16_t)sizeof(struct Ext2DirEntry);
+        g_dir_entry_buffer[1].name_len  = 2;
+        g_dir_entry_buffer[1].file_type = EXT2_FT_DIR;
+        strcpy_local(g_dir_entry_buffer[1].name, "..");
 
-        if (!write_block(root.direct[0], ents)) return false;
+        if (!write_block(root.direct[0], g_dir_entry_buffer)) return false;
     }
 
     return true;
 }
 
 bool ext2_mount(void) {
-    uint8_t blk[FS_BLOCK_SIZE];
-    if (!read_block(1, blk)) return false;
-    memcpy_local(&g_sb, blk, sizeof g_sb);
+    if (!read_block(1, g_general_buffer)) return false;
+    memcpy_local(&g_sb, g_general_buffer, sizeof g_sb);
     if (g_sb.magic != FS_MAGIC) return false;
     if (g_sb.inode_size != sizeof(struct Ext2Inode)) return false;
     return true;
@@ -724,13 +712,12 @@ static bool ext2_create_dir_at(uint32_t parent, const char *name, uint8_t name_l
     if (!store_inode(ino, &di)) { free_block(lba); free_inode(ino); return false; }
 
     // isi "." dan ".."
-    struct Ext2DirEntry ents[ENTRIES_PER_BLOCK];
-    memset_local(ents, 0, sizeof ents);
-    ents[0].inode=ino;     ents[0].rec_len=sizeof(struct Ext2DirEntry);
-    ents[0].name_len=1;    ents[0].file_type=EXT2_FT_DIR; strcpy_local(ents[0].name,".");
-    ents[1].inode=parent;  ents[1].rec_len=sizeof(struct Ext2DirEntry);
-    ents[1].name_len=2;    ents[1].file_type=EXT2_FT_DIR; strcpy_local(ents[1].name,"..");
-    if (!write_block(lba, ents)) { free_block(lba); free_inode(ino); return false; }
+    memset_local(g_dir_entry_buffer, 0, sizeof(struct Ext2DirEntry) * ENTRIES_PER_BLOCK);
+    g_dir_entry_buffer[0].inode=ino;     g_dir_entry_buffer[0].rec_len=sizeof(struct Ext2DirEntry);
+    g_dir_entry_buffer[0].name_len=1;    g_dir_entry_buffer[0].file_type=EXT2_FT_DIR; strcpy_local(g_dir_entry_buffer[0].name,".");
+    g_dir_entry_buffer[1].inode=parent;  g_dir_entry_buffer[1].rec_len=sizeof(struct Ext2DirEntry);
+    g_dir_entry_buffer[1].name_len=2;    g_dir_entry_buffer[1].file_type=EXT2_FT_DIR; strcpy_local(g_dir_entry_buffer[1].name,"..");
+    if (!write_block(lba, g_dir_entry_buffer)) { free_block(lba); free_inode(ino); return false; }
 
     if (!dir_add(parent, ino, name, name_len, EXT2_FT_DIR)) {
         free_block(lba); free_inode(ino); return false;
@@ -787,15 +774,14 @@ static bool ext2_write_file_inode(uint32_t ino, const void *buf, uint32_t size, 
         uint32_t lba = allocate_file_block(&fi, bi);
         if (lba == 0) return false;  /* Failed to allocate */
 
-        uint8_t blk[FS_BLOCK_SIZE];
-        if (!read_block(lba, blk)) return false;
+        if (!read_block(lba, g_file_io_buffer)) return false;
 
         uint32_t can  = FS_BLOCK_SIZE - bo;
         uint32_t need = end - pos;
         uint32_t n    = (need < can) ? need : can;
-        for (uint32_t i=0;i<n;i++) blk[bo+i] = src[pos - off + i];
+        for (uint32_t i=0;i<n;i++) g_file_io_buffer[bo+i] = src[pos - off + i];
 
-        if (!write_block(lba, blk)) return false;
+        if (!write_block(lba, g_file_io_buffer)) return false;
         pos += n;
     }
 
@@ -825,13 +811,12 @@ static int ext2_read_file_inode(uint32_t ino, void *buf, uint32_t size, uint32_t
         uint32_t lba = get_file_block_lba(&fi, bi);
         if (lba == 0) break;  /* Block doesn't exist (sparse or error) */
 
-        uint8_t blk[FS_BLOCK_SIZE];
-        if (!read_block(lba, blk)) break;
+        if (!read_block(lba, g_file_io_buffer)) break;
 
         uint32_t can  = FS_BLOCK_SIZE - bo;
         uint32_t need = end - pos;
         uint32_t n    = (need < can) ? need : can;
-        for (uint32_t i=0;i<n;i++) dst[pos - off + i] = blk[bo+i];
+        for (uint32_t i=0;i<n;i++) dst[pos - off + i] = g_file_io_buffer[bo+i];
 
         pos += n;
     }
@@ -866,14 +851,13 @@ bool ext2_create_dir(const char *path) {
 
     if (!store_inode(ino, &di)) { free_block(lba); free_inode(ino); return false; }
 
-    struct Ext2DirEntry ents[ENTRIES_PER_BLOCK];
-    memset_local(ents, 0, sizeof ents);
-    ents[0].inode=ino; ents[0].rec_len=sizeof(struct Ext2DirEntry);
-    ents[0].name_len=1; ents[0].file_type=EXT2_FT_DIR; strcpy_local(ents[0].name,".");
-    ents[1].inode=parent; ents[1].rec_len=sizeof(struct Ext2DirEntry);
-    ents[1].name_len=2; ents[1].file_type=EXT2_FT_DIR; strcpy_local(ents[1].name,"..");
+    memset_local(g_dir_entry_buffer, 0, sizeof(struct Ext2DirEntry) * ENTRIES_PER_BLOCK);
+    g_dir_entry_buffer[0].inode=ino; g_dir_entry_buffer[0].rec_len=sizeof(struct Ext2DirEntry);
+    g_dir_entry_buffer[0].name_len=1; g_dir_entry_buffer[0].file_type=EXT2_FT_DIR; strcpy_local(g_dir_entry_buffer[0].name,".");
+    g_dir_entry_buffer[1].inode=parent; g_dir_entry_buffer[1].rec_len=sizeof(struct Ext2DirEntry);
+    g_dir_entry_buffer[1].name_len=2; g_dir_entry_buffer[1].file_type=EXT2_FT_DIR; strcpy_local(g_dir_entry_buffer[1].name,"..");
 
-    if (!write_block(lba, ents)) { free_block(lba); free_inode(ino); return false; }
+    if (!write_block(lba, g_dir_entry_buffer)) { free_block(lba); free_inode(ino); return false; }
 
     uint8_t base_len = (uint8_t)strlen_local(base);
     if (!dir_add(parent, ino, base, base_len, EXT2_FT_DIR)) { free_block(lba); free_inode(ino); return false; }
@@ -984,14 +968,13 @@ int ext2_read_file(const char *path, void *buf, uint32_t size, uint32_t off) {
         uint32_t lba = get_file_block_lba(&fi, bi);
         if (lba == 0) break; /* sparse tidak didukung */
 
-        uint8_t blk[FS_BLOCK_SIZE];
-        if (!read_block(lba, blk)) break;
+        if (!read_block(lba, g_file_io_buffer)) break;
 
         uint32_t can = FS_BLOCK_SIZE - bo;
         uint32_t need = end - pos;
         uint32_t n = (need < can) ? need : can;
 
-        for (uint32_t i=0;i<n;i++) dst[pos - off + i] = blk[bo+i];
+        for (uint32_t i=0;i<n;i++) dst[pos - off + i] = g_file_io_buffer[bo+i];
 
         pos += n;
     }
@@ -1036,12 +1019,11 @@ bool ext2_delete(const char *path) {
         
         /* Free indirect blocks if present */
         if (node.single_indirect != 0) {
-            uint32_t indirect_block[FS_BLOCK_SIZE / sizeof(uint32_t)];
-            if (read_block(node.single_indirect, indirect_block)) {
+            if (read_block(node.single_indirect, g_indirect_block_buffer)) {
                 /* Free all data blocks pointed to by indirect block */
                 for (uint32_t i = 0; i < (FS_BLOCK_SIZE / sizeof(uint32_t)); i++) {
-                    if (indirect_block[i] != 0) {
-                        free_block(indirect_block[i]);
+                    if (g_indirect_block_buffer[i] != 0) {
+                        free_block(g_indirect_block_buffer[i]);
                     }
                 }
             }
@@ -1158,10 +1140,9 @@ int32_t read_directory(struct EXT2DriverRequest *req) {
     for (int i = 0; i < FS_MAX_DIRECT_PTRS; i++) {
         uint32_t lba = di.direct[i];
         if (!lba) continue;
-        struct Ext2DirEntry e[FS_BLOCK_SIZE / sizeof(struct Ext2DirEntry)];
-        if (!read_block(lba, e)) return -1;
-        for (uint32_t s = 0; s < (FS_BLOCK_SIZE / sizeof(struct Ext2DirEntry)); s++) {
-            if (e[s].inode != 0) total++;
+        if (!read_block(lba, g_dir_entry_buffer)) return -1;
+        for (uint32_t s = 0; s < ENTRIES_PER_BLOCK; s++) {
+            if (g_dir_entry_buffer[s].inode != 0) total++;
         }
     }
 
@@ -1173,11 +1154,10 @@ int32_t read_directory(struct EXT2DriverRequest *req) {
     for (int i = 0; i < FS_MAX_DIRECT_PTRS; i++) {
         uint32_t lba = di.direct[i];
         if (!lba) continue;
-        struct Ext2DirEntry e[FS_BLOCK_SIZE / sizeof(struct Ext2DirEntry)];
-        if (!read_block(lba, e)) return -1;
-        for (uint32_t s = 0; s < (FS_BLOCK_SIZE / sizeof(struct Ext2DirEntry)); s++) {
-            if (e[s].inode == 0) continue;
-            ((struct Ext2DirEntry*)req->buf)[w++] = e[s];
+        if (!read_block(lba, g_dir_entry_buffer)) return -1;
+        for (uint32_t s = 0; s < ENTRIES_PER_BLOCK; s++) {
+            if (g_dir_entry_buffer[s].inode == 0) continue;
+            ((struct Ext2DirEntry*)req->buf)[w++] = g_dir_entry_buffer[s];
         }
     }
     return 0;
@@ -1244,12 +1224,11 @@ int32_t delete(struct EXT2DriverRequest *req) {
     
     // free indirect blocks if present (for files)
     if (node.single_indirect != 0) {
-        uint32_t indirect_block[FS_BLOCK_SIZE / sizeof(uint32_t)];
-        if (read_block(node.single_indirect, indirect_block)) {
+        if (read_block(node.single_indirect, g_indirect_block_buffer)) {
             /* Free all data blocks pointed to by indirect block */
             for (uint32_t i = 0; i < (FS_BLOCK_SIZE / sizeof(uint32_t)); i++) {
-                if (indirect_block[i] != 0) {
-                    free_block(indirect_block[i]);
+                if (g_indirect_block_buffer[i] != 0) {
+                    free_block(g_indirect_block_buffer[i]);
                 }
             }
         }

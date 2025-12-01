@@ -13,6 +13,13 @@
 #include "header/driver/speaker.h"
 #include "header/process/process.h"
 #include "header/process/scheduler.h"
+#include "header/memory/paging.h"
+
+/* Access global process list defined in process.c */
+extern struct ProcessControlBlock _process_list[PROCESS_COUNT_MAX];
+
+/* Kernel-only syscall handler prototype (internal to this translation unit) */
+static void syscall(struct InterruptFrame *frame);
 
 #ifndef USER_SPACE_LIMIT
 #define USER_SPACE_LIMIT 0x00400000U /* user region: 0x00000000 .. 0x003FFFFF (4 MiB) */
@@ -104,7 +111,10 @@ void debug_print(const char* s, uint8_t attr) {
  * @param info Pointer to InterruptFrame
  * @param out_esp Output for user ESP
  * @param out_ss Output for user SS
+ * 
+ * NOTE: Currently unused - kept for future multi-process implementation
  */
+__attribute__((unused))
 static void get_user_stack_info(struct InterruptFrame *info, uint32_t *out_esp, uint16_t *out_ss) {
     // Check if this is interprivilege interrupt (user->kernel)
     // CS has RPL bits 0-1, if non-zero then from user mode
@@ -129,7 +139,11 @@ static void get_user_stack_info(struct InterruptFrame *info, uint32_t *out_esp, 
  * 
  * @param info Pointer to InterruptFrame (needed to access stack beyond struct)
  * @return Context struct with all CPU state
+ * 
+ * NOTE: Currently unused for single-process test (4.2.3)
+ * Will be needed for multi-process scheduling (4.3+)
  */
+__attribute__((unused))
 static struct Context interrupt_frame_to_context_ptr(struct InterruptFrame *info) {
     struct Context ctx;
     
@@ -179,9 +193,9 @@ static struct Context interrupt_frame_to_context_ptr(struct InterruptFrame *info
 }
 
 /* ==== Main interrupt dispatcher (called from ASM stubs) ==== */
-void main_interrupt_handler(struct InterruptFrame *frame)
+void main_interrupt_handler(struct InterruptFrame frame)
 {
-    uint32_t vec = frame->int_number;
+    uint32_t vec = frame.int_number;
 
     switch (vec)
     {
