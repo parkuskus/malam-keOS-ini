@@ -26,6 +26,7 @@ OBJS := \
 	$(BIN)/kernel-entrypoint.o \
 	$(BIN)/cpu/gdt.o \
 	$(BIN)/cpu/portio.o \
+	$(BIN)/graphics/graphics.o \
 	$(BIN)/text/framebuffer.o \
 	$(BIN)/text/video_player.o \
 	$(BIN)/text/video_frames.o \
@@ -93,6 +94,7 @@ $(BIN)/filesystem/ext2.o: CFLAGS += -Wno-unused-function -Wno-unused-parameter -
 dirs:
 	@mkdir -p $(BIN) \
 	         $(BIN)/cpu \
+	         $(BIN)/graphics \
 	         $(BIN)/text \
 	         $(BIN)/driver \
 	         $(BIN)/filesystem \

@@ -4,6 +4,7 @@
 #include "header/text/framebuffer.h"
 #include "header/stdlib/string.h"
 #include "header/cpu/portio.h"
+#include "header/graphics/graphics.h"
 
 #define VGA_ADDR ((volatile uint16_t *)0xC00B8000)
 #define VGA_COLS 80
@@ -11,6 +12,9 @@
 
 // attr default kalau mau ngebersihin baris (putih di atas hitam)
 #define ATTR_DEFAULT 0x0F
+
+// Graphics mode flag
+static bool graphics_mode_active = false;
 
 // Scrollback buffer: stores SCROLLBACK_LINES * VGA_WIDTH cells (char + attr)
 static uint16_t scrollback_buffer[SCROLLBACK_LINES * VGA_WIDTH];
@@ -20,25 +24,44 @@ static uint8_t last_saved_row = 0; // Track last row that was saved to buffer
 static uint32_t lines_on_screen = 24; // Track how many lines are currently visible
 static bool screen_saved = false;  // Track if we've saved screen for current scrollback session
 
-void framebuffer_set_cursor(uint8_t r, uint8_t c) {
-    uint16_t pos = r * 80 + c;
+void framebuffer_enable_graphics_mode(void) {
+    graphics_mode_active = true;
+}
 
+void framebuffer_set_cursor(uint8_t r, uint8_t c) {
+    if (graphics_mode_active) {
+        graphics_set_cursor(c, r);
+        return;
+    }
+    
+    uint16_t pos = r * 80 + c;
     out(CURSOR_PORT_CMD, 0x0E);
     out(CURSOR_PORT_DATA, (uint8_t)(pos >> 8));
-
     out(CURSOR_PORT_CMD, 0x0F);
     out(CURSOR_PORT_DATA, (uint8_t)(pos & 0xFF));
 }
 
 void framebuffer_write(uint8_t row, uint8_t col, char c, uint8_t fg, uint8_t bg) {
+    if (graphics_mode_active) {
+        (void)fg; (void)bg;
+        graphics_write_char_default(col, row, c);
+        swap_buffer();
+        return;
+    }
+    
     uint16_t index = row * 80 + col;
     uint8_t attribute = (bg << 4) | (fg & 0x0F);
-
     FRAMEBUFFER_MEMORY_OFFSET[index * 2]     = (uint8_t) c;
     FRAMEBUFFER_MEMORY_OFFSET[index * 2 + 1] = attribute;
 }
 
 void framebuffer_clear(void) {
+    if (graphics_mode_active) {
+        clear_screen();
+        swap_buffer();
+        return;
+    }
+    
     for (uint16_t i = 0; i < 80 * 25; i++) {
         FRAMEBUFFER_MEMORY_OFFSET[i * 2]     = ' ';   
         FRAMEBUFFER_MEMORY_OFFSET[i * 2 + 1] = 0x07;  
@@ -60,6 +83,14 @@ void fb_scroll_up(uint8_t lines)
 {
     if (lines == 0)
         return;
+    
+    if (graphics_mode_active) {
+        // Graphics mode scrolling: clear and redraw wallpaper
+        clear_screen();
+        swap_buffer();
+        return;
+    }
+    
     if (lines > VGA_ROWS)
         lines = VGA_ROWS;
 

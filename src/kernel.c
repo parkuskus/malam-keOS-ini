@@ -4,6 +4,7 @@
 
 #include "header/cpu/gdt.h"
 #include "header/kernel-entrypoint.h"
+#include "header/graphics/graphics.h"
 #include "header/text/framebuffer.h"
 #include "header/text/video_player.h"
 #include "header/idt.h"
@@ -39,8 +40,15 @@ void kernel_setup(void)
     // 4) Initialize speaker
     speaker_init();
 
-    // 5) Initialize framebuffer
-    framebuffer_clear();
+    // 5) Initialize VGA Mode 13h with wallpaper
+    initialize_vga();
+    clear_screen();
+    swap_buffer();
+    
+    // 6) Enable graphics mode for framebuffer
+    framebuffer_enable_graphics_mode();
+    
+    // 7) Initialize framebuffer
     fb_scrollback_init();
     framebuffer_set_cursor(0, 0);
     
