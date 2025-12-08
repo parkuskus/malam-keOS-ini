@@ -8707,6 +8707,6 @@ const char **video_frames[300] = {
 };
 
 const uint32_t VIDEO_FRAME_COUNT = 300;
-const uint32_t VIDEO_FRAME_DELAY_MS = 66;
+const uint32_t VIDEO_FRAME_DELAY_MS = 50;  // ~25 FPS (above 15 FPS requirement)
 const uint32_t VIDEO_WIDTH = 80;
 const uint32_t VIDEO_HEIGHT = 25;
