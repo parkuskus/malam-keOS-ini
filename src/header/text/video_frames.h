@@ -5,7 +5,7 @@
 #include <stdint.h>
 
 // Array of frame pointers
-extern const char **video_frames[206];
+extern const char **video_frames[300];
 
 // Video metadata
 extern const uint32_t VIDEO_FRAME_COUNT;

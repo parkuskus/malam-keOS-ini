@@ -1,4 +1,0 @@
-total_frames=300
-frame_delay_ms=59
-width=80
-height=25

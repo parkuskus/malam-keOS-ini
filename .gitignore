@@ -2,3 +2,7 @@
 .vscode/
 *.o
 tools/
+
+ascii_frames/
+
+*.mp4
