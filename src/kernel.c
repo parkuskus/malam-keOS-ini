@@ -34,10 +34,13 @@ void kernel_setup(void)
     pic_remap();
     initialize_idt();
     
-    // 3) Activate keyboard interrupt
+    // 3) Play ASCII video at boot (before graphics init, in text mode)
+    play_ascii_video(0, 0, 0x0F);  // row=0, col=0, white color
+    
+    // 4) Activate keyboard interrupt
     keyboard_init();
     
-    // 4) Initialize speaker
+    // 5) Initialize speaker
     speaker_init();
 
     // 5) Initialize VGA Mode 13h with wallpaper
