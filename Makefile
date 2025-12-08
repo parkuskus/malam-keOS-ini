@@ -44,7 +44,7 @@ OBJS := \
 	$(BIN)/process/scheduler.o
 
 # ==== PHONY
-.PHONY: build just-build run iso clean dirs disk inserter user-shell user-clock user-snake user-speaker-test user-music-player insert-shell insert-clock insert-snake insert-speaker-test insert-music-player ulang telanjang hantam
+.PHONY: build just-build run iso clean dirs disk inserter user-shell user-clock user-snake user-speaker-test user-music-player user-hello user-test insert-shell insert-clock insert-snake insert-speaker-test insert-music-player insert-hello insert-test ulang telanjang hantam testrun
 
 # VSCode biasanya panggil "build". Ini akan build & RUN qemu.
 build: run
@@ -208,6 +208,34 @@ user-music-player: | dirs
 	@size --target=binary bin/music-player
 	@rm -f *.o
 
+# ==== Build hello program ====
+user-hello:
+	@$(AS) $(AFLAGS) src/user-program/crt0.s -o crt0.o
+	@$(CC) -m32 -ffreestanding -nostdlib -fno-pie -Iheader -Isrc -c src/user-program/hello.c -o hello.o
+	@$(CC) -m32 -ffreestanding -nostdlib -fno-pie -Iheader -Isrc -c src/user-program/command-shell.c -o command-shell.o
+	@$(CC) -m32 -ffreestanding -nostdlib -fno-pie -Iheader -Isrc -c src/stdlib/string.c -o string.o
+
+	@$(LD) -T src/user-program/user-linker.ld -m elf_i386 --oformat=binary \
+		crt0.o hello.o command-shell.o string.o -o bin/hello
+	@echo "✔ Linked -> bin/hello (flat binary user program)"
+
+	@size --target=binary bin/hello
+	@rm -f *.o
+
+# ==== Build test program ====
+user-test:
+	@$(AS) $(AFLAGS) src/user-program/crt0.s -o crt0.o
+	@$(CC) -m32 -ffreestanding -nostdlib -fno-pie -Iheader -Isrc -c src/user-program/test.c -o test.o
+	@$(CC) -m32 -ffreestanding -nostdlib -fno-pie -Iheader -Isrc -c src/user-program/command-shell.c -o command-shell.o
+	@$(CC) -m32 -ffreestanding -nostdlib -fno-pie -Iheader -Isrc -c src/stdlib/string.c -o string.o
+
+	@$(LD) -T src/user-program/user-linker.ld -m elf_i386 --oformat=binary \
+		crt0.o test.o command-shell.o string.o -o bin/test
+	@echo "✔ Linked -> bin/test (flat binary user program)"
+
+	@size --target=binary bin/test
+	@rm -f *.o
+
 # ==== Insert music-player ke dalam filesystem (EXT2)
 insert-music-player: inserter user-music-player disk
 	@echo "Inserting music-player into root directory..."
@@ -238,6 +266,16 @@ insert-snake: inserter user-snake disk
 	@cd bin && ./inserter snake 2 disk.img
 	@echo "✔ Done writing image: bin/disk.img"
 
+insert-hello: inserter user-hello disk
+	@echo "Inserting hello into root directory..."
+	@cd bin && ./inserter hello 2 disk.img
+	@echo "✔ Done writing image: bin/disk.img"
+
+insert-test: inserter user-test disk
+	@echo "Inserting test into root directory..."
+	@cd bin && ./inserter test 2 disk.img
+	@echo "✔ Done writing image: bin/disk.img"
+
 # ==== Disk image (otomatis dibuat jika belum ada)
 disk: $(DISK_IMG)
 
@@ -265,4 +303,7 @@ telanjang: clean clean-disk user-shell user-snake disk insert-shell insert-snake
 
 # compile semua tpi disknya sama (no disk clean - might cause corruption!)
 hantam: user-shell user-clock user-snake disk insert-shell insert-clock insert-snake run
+
+# Test with simple programs: shell + hello + test + one more
+testrun: clean clean-disk user-shell user-hello user-test user-clock user-snake user-music-player disk insert-shell insert-hello insert-test insert-clock insert-hello insert-test insert-music-player run
 

@@ -47,6 +47,103 @@ struct Note {
     uint32_t duration;
 };
 
+struct Note grm[] = {
+
+    // ==== SECTION 1 ====
+    {G4, EIGHTH}, {G4, EIGHTH}, {G4, QUARTER}, {G4, EIGHTH},
+    {C5, QUARTER}, {C5, QUARTER}, {G4, QUARTER},
+
+    {REST, EIGHTH},
+
+    {B4, QUARTER}, {C5, QUARTER}, {A4, EIGHTH},
+    {G4, QUARTER}, {G4, QUARTER},
+
+    {REST, QUARTER},
+
+    {F4, QUARTER}, {C5, QUARTER}, {C5, QUARTER},
+    {A4, EIGHTH}, {G4, QUARTER}, {G4, QUARTER},
+
+    {REST, HALF},
+
+
+    // ==== SECTION 2 ====
+    {F4, QUARTER}, {C5, QUARTER}, {C5, QUARTER},
+    {A4, QUARTER}, {G4, EIGHTH},
+
+    {G4, EIGHTH}, {G4, QUARTER}, {G4, QUARTER},
+
+    {REST, QUARTER},
+
+    {F4, QUARTER}, {C5, QUARTER}, {C5, EIGHTH},
+    {A4, QUARTER}, {G4, QUARTER}, {G4, QUARTER},
+
+    {REST, HALF},
+
+
+    // ==== SECTION 3 ====
+    {F4, QUARTER}, {C5, QUARTER}, {C5, QUARTER},
+    {A4, QUARTER}, {G4, QUARTER}, {G4, QUARTER},
+
+    {REST, EIGHTH},
+
+    {F4, QUARTER}, {C5, QUARTER}, {C5, EIGHTH},
+    {G4, QUARTER}, {F4, EIGHTH}, {G4, QUARTER},
+
+    {REST, HALF},
+
+
+    // ==== SECTION 4 (Build Up) ====
+    {F4, EIGHTH}, {F4, EIGHTH}, {F4, QUARTER}, {F4, QUARTER},
+    {A4, QUARTER}, {B4, QUARTER}, {A4, EIGHTH},
+
+    {REST, EIGHTH},
+
+    {G4, QUARTER}, {G4, QUARTER}, {F4, QUARTER},
+    {F4, EIGHTH}, {G4, QUARTER}, {A4, QUARTER},
+
+    {REST, HALF},
+
+
+    // ==== SECTION 5 ====
+    {B4, QUARTER}, {C5, QUARTER}, {A4, QUARTER},
+    {G4, EIGHTH}, {G4, QUARTER},
+
+    {REST, EIGHTH},
+
+    {F4, QUARTER}, {C5, QUARTER}, {C5, EIGHTH},
+    {A4, QUARTER}, {G4, QUARTER}, {G4, QUARTER},
+
+    {REST, HALF},
+
+
+    // ==== SECTION 6 ====
+    {F4, QUARTER}, {C5, QUARTER}, {C5, QUARTER},
+    {A4, QUARTER}, {G4, QUARTER},
+
+    {G4, QUARTER}, {G4, QUARTER}, {G4, QUARTER},
+
+    {REST, EIGHTH},
+
+    {F4, QUARTER}, {C5, QUARTER}, {C5, QUARTER},
+    {A4, QUARTER}, {G4, QUARTER}, {G4, QUARTER},
+
+    {REST, HALF},
+
+
+    // ==== FINAL SECTION ====
+    {F4, EIGHTH}, {F4, EIGHTH}, {F4, QUARTER}, {F4, QUARTER},
+    {G4, QUARTER}, {A4, QUARTER}, {B4, QUARTER}, {A4, QUARTER}, {G4, QUARTER},
+
+    {REST, QUARTER},
+
+    {G4, QUARTER}, {F4, QUARTER}, {F4, EIGHTH},
+    {G4, QUARTER}, {F4, QUARTER},
+
+    {REST, WHOLE},
+
+    {REST, 0}
+};
+
 // "Happy Birthday" melody
 struct Note happy_birthday[] = {
     {G4, EIGHTH}, {G4, EIGHTH}, {A4, QUARTER}, {G4, QUARTER}, {C5, QUARTER}, {B4, HALF},
@@ -164,9 +261,10 @@ void show_menu(void) {
     syscall_puts("2. Twinkle Twinkle Little Star\n", 31, 0x0F);
     syscall_puts("3. Super Mario Bros\n", 20, 0x0F);
     syscall_puts("4. Star Wars Imperial March\n", 29, 0x0F);
-    syscall_puts("5. Nokia Ringtone\n", 18, 0x0F);
-    syscall_puts("6. Take On Me\n", 14, 0x0F);
+    syscall_puts("5. Nokia Ringtone\n", 19, 0x0F);
+    syscall_puts("6. Take On Me\n", 15, 0x0F);
     syscall_puts("7. Megalovania\n", 15, 0x0F);
+    syscall_puts("8. Garam & Madu\n", 17, 0x0F);
     syscall_puts("Q. Quit\n\n", 9, 0x0E);
     syscall_puts("Press Q during playback to stop.\n", 34, 0x07);
     syscall_puts("\nSelect song: ", 14, 0x0B);
@@ -203,6 +301,9 @@ int main(void) {
                 break;
             case '7':
                 play_melody(megalovania, "Megalovania");
+                break;
+            case '8':
+                play_melody(grm, "Garam & Madu");
                 break;
             case 'q':
             case 'Q':
