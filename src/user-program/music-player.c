@@ -173,7 +173,9 @@ void show_menu(void) {
 }
 
 int main(void) {
-    while (1) {
+    bool should_exit = false;
+    
+    while (!should_exit) {
         show_menu();
         
         char choice = syscall_getchar();
@@ -204,8 +206,12 @@ int main(void) {
                 break;
             case 'q':
             case 'Q':
+                syscall_speaker_stop();  // Make sure speaker is stopped
                 syscall_puts("\nExiting music player...\n", 25, 0x0A);
-                return 0;
+                // Small delay to ensure message is visible
+                for (volatile uint32_t i = 0; i < 1000000; i++);
+                should_exit = true;
+                break;
             default:
                 syscall_puts("\nInvalid choice!\n", 17, 0x0C);
                 for (volatile uint32_t i = 0; i < 5000000; i++);
@@ -218,5 +224,7 @@ int main(void) {
         }
     }
     
+    // Final cleanup
+    syscall_speaker_stop();
     return 0;
 }

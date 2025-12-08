@@ -44,7 +44,7 @@ OBJS := \
 	$(BIN)/process/scheduler.o
 
 # ==== PHONY
-.PHONY: build just-build run iso clean dirs disk inserter user-shell insert-shell
+.PHONY: build just-build run iso clean dirs disk inserter user-shell user-clock user-snake user-speaker-test user-music-player insert-shell insert-clock insert-snake insert-speaker-test insert-music-player ulang telanjang hantam
 
 # VSCode biasanya panggil "build". Ini akan build & RUN qemu.
 build: run
@@ -151,6 +151,25 @@ user-clock:
 	@size --target=binary bin/clock
 	@rm -f *.o
 
+# ==== User Snake Game Program ====
+user-snake: | dirs
+	@echo "Building snake..."
+	@$(AS) $(AFLAGS) src/user-program/crt0.s -o crt0.o
+	@$(CC) -m32 -ffreestanding -nostdlib -fno-pie -Iheader -Isrc -c src/user-program/snake.c -o snake.o
+	@$(CC) -m32 -ffreestanding -nostdlib -fno-pie -Iheader -Isrc -c src/user-program/command-shell.c -o command-shell.o
+	@$(CC) -m32 -ffreestanding -nostdlib -fno-pie -Iheader -Isrc -c src/stdlib/string.c -o string.o
+
+	@$(LD) -T src/user-program/user-linker.ld -m elf_i386 --oformat=binary \
+		crt0.o snake.o command-shell.o string.o -o bin/snake
+	@echo "✔ Linked -> bin/snake (flat binary user program)"
+
+	@$(LD) -T src/user-program/user-linker.ld -m elf_i386 --oformat=elf32-i386 \
+		crt0.o snake.o command-shell.o string.o -o bin/snake_elf
+	@echo "✔ Linked -> bin/snake_elf (ELF32 debug version)"
+
+	@size --target=binary bin/snake
+	@rm -f *.o
+
 # ==== User Speaker Test Program ====
 user-speaker-test: | dirs
 	@echo "Building speaker-test..."
@@ -213,6 +232,12 @@ insert-clock: inserter user-clock disk
 	@cd bin && ./inserter clock 2 disk.img
 	@echo "✔ Done writing image: bin/disk.img"
 
+# ==== Insert snake into filesystem (EXT2)
+insert-snake: inserter user-snake disk
+	@echo "Inserting snake into root directory..."
+	@cd bin && ./inserter snake 2 disk.img
+	@echo "✔ Done writing image: bin/disk.img"
+
 # ==== Disk image (otomatis dibuat jika belum ada)
 disk: $(DISK_IMG)
 
@@ -228,10 +253,10 @@ clean:
 	@echo "Clean"
 
 # bikin ulang all the way
-ulang: clean disk user-shell user-clock user-music-player insert-shell insert-music-player insert-clock run
+ulang: clean disk user-shell user-clock user-snake user-music-player insert-shell insert-music-player insert-clock insert-snake run
 
-telanjang: clean disk user-shell insert-shell run
+telanjang: clean disk user-shell insert-shell user-snake insert-snake run
 
 # compile semua tpi disknya sama
-hantam: disk user-shell user-clock insert-shell insert-clock run
+hantam: disk user-shell user-clock user-snake insert-shell insert-clock insert-snake run
 

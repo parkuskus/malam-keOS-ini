@@ -1147,7 +1147,8 @@ int builtin_exec(char **argv, int argc) {
 
     // Check if this should run in foreground (interactive programs)
     bool is_foreground = (strcmp_local(argv[1], "game") == 0 || 
-                          strcmp_local(argv[1], "music-player") == 0);
+                          strcmp_local(argv[1], "music-player") == 0 ||
+                          strcmp_local(argv[1], "snake") == 0);
 
     if (is_foreground) {
         // Wait for process to exit

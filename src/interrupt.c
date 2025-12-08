@@ -701,20 +701,31 @@ static void syscall(struct InterruptFrame *frame) {
                 // Destroy process resources (free its page directory, pages, PCB)
                 (void)process_destroy(pid);
 
-                // Try to respawn a shell if no other process exists
-                struct EXT2DriverRequest shell_req = {
-                    .buf = (uint8_t*)0,
-                    .name = "shell",
-                    .name_len = 5,
-                    .parent_inode = 2,
-                    .buffer_size = 0x100000,
-                };
-                int32_t new_pid = process_create_user_process(shell_req);
-                if (new_pid >= 0) {
-                    // Optional: print info to framebuffer
-                    fb_puts(&fb_cursor_row, &fb_cursor_col, "[process] respawned shell (PID=", 0x0A);
-                    fb_put_hex(&fb_cursor_row, &fb_cursor_col, new_pid, 0x0A);
-                    fb_puts(&fb_cursor_row, &fb_cursor_col, ")\n", 0x0A);
+                // Check if there are any other active processes
+                bool has_other_processes = false;
+                for (int i = 0; i < PROCESS_COUNT_MAX; i++) {
+                    if (_process_list[i].state != PROCESS_STATE_INACTIVE) {
+                        has_other_processes = true;
+                        break;
+                    }
+                }
+
+                // Only respawn a shell if NO other process exists
+                if (!has_other_processes) {
+                    struct EXT2DriverRequest shell_req = {
+                        .buf = (uint8_t*)0,
+                        .name = "shell",
+                        .name_len = 5,
+                        .parent_inode = 2,
+                        .buffer_size = 0x100000,
+                    };
+                    int32_t new_pid = process_create_user_process(shell_req);
+                    if (new_pid >= 0) {
+                        // Optional: print info to framebuffer
+                        fb_puts(&fb_cursor_row, &fb_cursor_col, "[process] respawned shell (PID=", 0x0A);
+                        fb_put_hex(&fb_cursor_row, &fb_cursor_col, new_pid, 0x0A);
+                        fb_puts(&fb_cursor_row, &fb_cursor_col, ")\n", 0x0A);
+                    }
                 }
             }
             // Switch to next process (this function does not return)
