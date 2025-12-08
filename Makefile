@@ -252,11 +252,17 @@ clean:
 	rm -rf $(BIN)/*
 	@echo "Clean"
 
-# bikin ulang all the way
-ulang: clean disk user-shell user-clock user-snake user-music-player insert-shell insert-music-player insert-clock insert-snake run
+# Clean and recreate disk
+clean-disk:
+	rm -f $(DISK_IMG)
+	@echo "Disk image removed"
 
-telanjang: clean disk user-shell insert-shell user-snake insert-snake run
+# bikin ulang all the way with fresh disk
+ulang: clean clean-disk user-shell user-clock user-snake user-music-player disk insert-shell insert-clock insert-snake insert-music-player run
 
-# compile semua tpi disknya sama
-hantam: disk user-shell user-clock user-snake insert-shell insert-clock insert-snake run
+# Minimal: just shell and snake with fresh disk
+telanjang: clean clean-disk user-shell user-snake disk insert-shell insert-snake run
+
+# compile semua tpi disknya sama (no disk clean - might cause corruption!)
+hantam: user-shell user-clock user-snake disk insert-shell insert-clock insert-snake run
 
