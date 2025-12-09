@@ -693,8 +693,8 @@ static void syscall(struct InterruptFrame *frame) {
             break; }
         
         case 20: { /* play_bad_apple: switch to text mode, play video, restore graphics */
-            // Import video player function
-            extern void play_ascii_video(uint8_t start_row, uint8_t start_col, uint8_t color);
+            // Import video player function (block mode - works without font)
+            extern void play_ascii_video_blocks(void);
             
             // 1. Disable scheduler during video playback
             extern void scheduler_disable(void);
@@ -704,8 +704,8 @@ static void syscall(struct InterruptFrame *frame) {
             // 2. Switch to VGA text mode (80x25)
             switch_to_text_mode();
             
-            // 3. Play the ASCII video
-            play_ascii_video(0, 0, 0x0F);  // white color
+            // 3. Play the video using block characters (high contrast black/white)
+            play_ascii_video_blocks();
             
             // 4. Re-initialize VGA graphics mode
             initialize_vga();

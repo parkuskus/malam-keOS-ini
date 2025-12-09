@@ -5,10 +5,10 @@
 #include <stdint.h>
 
 // RLE compressed frame data
-extern const uint8_t video_rle_data[573462];
+extern const uint8_t video_rle_data[655042];
 
 // Frame offset table (index into video_rle_data)
-extern const uint32_t video_frame_offsets[2501];
+extern const uint32_t video_frame_offsets[2801];
 
 // Video metadata
 extern const uint32_t VIDEO_FRAME_COUNT;
