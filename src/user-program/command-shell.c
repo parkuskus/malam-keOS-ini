@@ -1403,6 +1403,15 @@ int run_command(char **argv, int argc) {
         return builtin_exec(exec_argv, 2);
     }
     
+    if (strcmp_local(argv[0], "bad-apple") == 0) {
+        // Play Bad Apple ASCII video via syscall
+        // Syscall 20: switch to text mode, play video, restore graphics mode
+        syscall_puts("Playing Bad Apple...\n", 21, 0x0F);
+        syscall(20, 0, 0, 0);
+        syscall_puts("Bad Apple finished!\n", 20, 0x0A);
+        return 0;
+    }
+    
     if (strcmp_local(argv[0], "meow") == 0) {
         // Print cute cat ASCII art in pink
         syscall_puts("  /\\_/\\  \n", 10, 0x0D);

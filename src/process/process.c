@@ -11,7 +11,6 @@ static struct ProcessManagerState process_manager_state = {
     .active_process_list = {NULL},
     .active_process_count = 0,
 };
-
 // PID counter for generating unique PIDs
 static uint32_t process_id_counter = 0;
 

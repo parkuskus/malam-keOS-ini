@@ -66,6 +66,13 @@ void scheduler_enable(void) {
 }
 
 /**
+ * Disable scheduler (used during video playback, etc.)
+ */
+void scheduler_disable(void) {
+    scheduler_enabled = false;
+}
+
+/**
  * Check if scheduler is enabled
  */
 bool scheduler_is_enabled(void) {
