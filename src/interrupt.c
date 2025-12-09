@@ -8,6 +8,7 @@
 #include "header/cpu/gdt.h"
 #include "header/filesystem/ext2.h"
 #include "header/text/framebuffer.h"
+#include "header/graphics/graphics.h"
 #include "header/driver/disk.h"
 #include "header/driver/cmos.h"
 #include "header/driver/speaker.h"
@@ -690,6 +691,41 @@ static void syscall(struct InterruptFrame *frame) {
                 (frame->cpu.general.edx >> 8) & 0xFF // bg_color (high byte)
             );
             break; }
+        
+        case 20: { /* play_bad_apple: switch to text mode, play video, restore graphics */
+            // Import video player function
+            extern void play_ascii_video(uint8_t start_row, uint8_t start_col, uint8_t color);
+            
+            // 1. Disable scheduler during video playback
+            extern void scheduler_disable(void);
+            extern void scheduler_enable(void);
+            scheduler_disable();
+            
+            // 2. Switch to VGA text mode (80x25)
+            switch_to_text_mode();
+            
+            // 3. Play the ASCII video
+            play_ascii_video(0, 0, 0x0F);  // white color
+            
+            // 4. Re-initialize VGA graphics mode
+            initialize_vga();
+            clear_screen();
+            swap_buffer();
+            
+            // 5. Re-enable graphics mode flag
+            framebuffer_enable_graphics_mode();
+            
+            // 6. Reinitialize framebuffer display
+            fb_scrollback_init();
+            framebuffer_set_cursor(0, 0);
+            fb_cursor_row = 0;
+            fb_cursor_col = 0;
+            
+            // 7. Re-enable scheduler
+            scheduler_enable();
+            
+            break; }
+        
         case 10: { // syscall exit
             // EBX may contain exit code (ignored for now)
             // Find current running process and destroy it, then schedule next

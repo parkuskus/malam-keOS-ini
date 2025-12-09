@@ -33,6 +33,195 @@ void framebuffer_enable_graphics_mode(void) {
     graphics_mode_active = true;
 }
 
+void framebuffer_disable_graphics_mode(void) {
+    graphics_mode_active = false;
+}
+
+// VGA Mode 3 (80x25 text) register values
+static const uint8_t vga_mode3_misc = 0x67;
+static const uint8_t vga_mode3_seq[5] = { 0x03, 0x00, 0x03, 0x00, 0x02 };
+static const uint8_t vga_mode3_crtc[25] = {
+    0x5F, 0x4F, 0x50, 0x82, 0x55, 0x81, 0xBF, 0x1F,
+    0x00, 0x4F, 0x0D, 0x0E, 0x00, 0x00, 0x00, 0x50,
+    0x9C, 0x0E, 0x8F, 0x28, 0x1F, 0x96, 0xB9, 0xA3, 0xFF
+};
+static const uint8_t vga_mode3_gc[9] = {
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x10, 0x0E, 0x00, 0xFF
+};
+static const uint8_t vga_mode3_ac[21] = {
+    0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x14, 0x07,
+    0x38, 0x39, 0x3A, 0x3B, 0x3C, 0x3D, 0x3E, 0x3F,
+    0x0C, 0x00, 0x0F, 0x08, 0x00
+};
+
+// Switch to VGA text mode (80x25, mode 0x03)
+void switch_to_text_mode(void) {
+    uint8_t i;
+    
+    // Disable graphics mode flag
+    graphics_mode_active = false;
+    
+    // Write Miscellaneous Output Register
+    out(0x3C2, vga_mode3_misc);
+    
+    // Write Sequencer registers
+    // First, do synchronous reset
+    out(0x3C4, 0x00);
+    out(0x3C5, 0x01);  // Synchronous reset
+    
+    for (i = 1; i < 5; i++) {
+        out(0x3C4, i);
+        out(0x3C5, vga_mode3_seq[i]);
+    }
+    
+    // End reset
+    out(0x3C4, 0x00);
+    out(0x3C5, 0x03);
+    
+    // Unlock CRTC registers (clear protect bit)
+    out(0x3D4, 0x11);
+    out(0x3D5, in(0x3D5) & 0x7F);
+    
+    // Write CRTC registers
+    for (i = 0; i < 25; i++) {
+        out(0x3D4, i);
+        out(0x3D5, vga_mode3_crtc[i]);
+    }
+    
+    // Write Graphics Controller registers
+    for (i = 0; i < 9; i++) {
+        out(0x3CE, i);
+        out(0x3CF, vga_mode3_gc[i]);
+    }
+    
+    // Write Attribute Controller registers
+    in(0x3DA);  // Reset flip-flop
+    for (i = 0; i < 21; i++) {
+        out(0x3C0, i);
+        out(0x3C0, vga_mode3_ac[i]);
+    }
+    
+    // Lock 16-color palette and enable display
+    in(0x3DA);
+    out(0x3C0, 0x20);
+    
+    // Set up standard VGA 16-color palette
+    out(0x3C8, 0);  // Start at color 0
+    // Standard CGA/EGA colors
+    static const uint8_t palette16[48] = {
+        0x00, 0x00, 0x00,  // 0: Black
+        0x00, 0x00, 0x2A,  // 1: Blue
+        0x00, 0x2A, 0x00,  // 2: Green
+        0x00, 0x2A, 0x2A,  // 3: Cyan
+        0x2A, 0x00, 0x00,  // 4: Red
+        0x2A, 0x00, 0x2A,  // 5: Magenta
+        0x2A, 0x15, 0x00,  // 6: Brown
+        0x2A, 0x2A, 0x2A,  // 7: Light Gray
+        0x15, 0x15, 0x15,  // 8: Dark Gray
+        0x15, 0x15, 0x3F,  // 9: Light Blue
+        0x15, 0x3F, 0x15,  // 10: Light Green
+        0x15, 0x3F, 0x3F,  // 11: Light Cyan
+        0x3F, 0x15, 0x15,  // 12: Light Red
+        0x3F, 0x15, 0x3F,  // 13: Light Magenta
+        0x3F, 0x3F, 0x15,  // 14: Yellow
+        0x3F, 0x3F, 0x3F   // 15: White
+    };
+    for (i = 0; i < 48; i++) {
+        out(0x3C9, palette16[i]);
+    }
+    
+    // Load 8x16 VGA font into Plane 2
+    // This is CRITICAL - without font data, text mode shows garbage
+    
+    // Set up to write to Plane 2 (font memory)
+    out(0x3C4, 0x02);  // Map Mask register
+    out(0x3C5, 0x04);  // Write to Plane 2 only
+    
+    out(0x3C4, 0x04);  // Memory Mode register  
+    out(0x3C5, 0x06);  // Sequential access, extended memory
+    
+    out(0x3CE, 0x05);  // Graphics Mode register
+    out(0x3CF, 0x00);  // Write mode 0, read mode 0
+    
+    out(0x3CE, 0x06);  // Miscellaneous register
+    out(0x3CF, 0x0C);  // Map at A0000, sequential
+    
+    // Copy basic 8x16 font for printable ASCII (32-126)
+    // Each character is 16 bytes (16 rows of 8 pixels)
+    volatile uint8_t *font_mem = (volatile uint8_t *)0xC00A0000;
+    
+    // Simple block font: just make character visible with solid pattern
+    // Character 0xDB (219) = full block - used for Bad Apple
+    for (int ch = 0; ch < 256; ch++) {
+        uint8_t *glyph = (uint8_t *)(font_mem + ch * 32);  // 32 bytes per char slot
+        
+        if (ch == 0xDB) {
+            // Full block - all pixels on
+            for (int row = 0; row < 16; row++) {
+                glyph[row] = 0xFF;
+            }
+        } else if (ch == ' ' || ch == 0) {
+            // Space/null - all pixels off
+            for (int row = 0; row < 16; row++) {
+                glyph[row] = 0x00;
+            }
+        } else if (ch >= 'A' && ch <= 'Z') {
+            // Simple visible pattern for letters
+            for (int row = 0; row < 16; row++) {
+                glyph[row] = 0x7E;  // Vertical bars
+            }
+        } else if (ch >= 'a' && ch <= 'z') {
+            for (int row = 0; row < 16; row++) {
+                glyph[row] = 0x3C;
+            }
+        } else if (ch >= '0' && ch <= '9') {
+            for (int row = 0; row < 16; row++) {
+                glyph[row] = 0x18;  // Center line
+            }
+        } else {
+            // Other chars - simple pattern
+            for (int row = 0; row < 16; row++) {
+                glyph[row] = (row % 2) ? 0xAA : 0x55;  // Checkerboard
+            }
+        }
+    }
+    
+    // Restore normal text mode memory access
+    out(0x3C4, 0x02);  // Map Mask register
+    out(0x3C5, 0x03);  // Write to Planes 0 and 1
+    
+    out(0x3C4, 0x04);  // Memory Mode register
+    out(0x3C5, 0x02);  // Odd/even mode
+    
+    out(0x3CE, 0x05);  // Graphics Mode register
+    out(0x3CF, 0x10);  // Odd/even mode
+    
+    out(0x3CE, 0x06);  // Miscellaneous register
+    out(0x3CF, 0x0E);  // Map at B8000, odd/even
+    
+    // Wait for VGA to stabilize - read Input Status Register multiple times
+    // This is similar to what happens when keyboard is pressed
+    for (int wait = 0; wait < 100; wait++) {
+        in(0x3DA);  // Read Input Status 1
+        for (volatile int d = 0; d < 10000; d++);  // Small delay
+    }
+    
+    // Wait for vertical retrace
+    while (in(0x3DA) & 0x08);  // Wait for retrace to end
+    while (!(in(0x3DA) & 0x08));  // Wait for retrace to start
+    
+    // Clear text mode screen directly
+    volatile uint8_t *vga = (volatile uint8_t *)0xC00B8000;
+    for (uint16_t j = 0; j < 80 * 25; j++) {
+        vga[j * 2] = ' ';
+        vga[j * 2 + 1] = 0x0F;  // White on black
+    }
+    
+    // Another retrace wait for stability
+    while (in(0x3DA) & 0x08);
+    while (!(in(0x3DA) & 0x08));
+}
+
 void framebuffer_set_cursor(uint8_t r, uint8_t c) {
     if (graphics_mode_active) {
         graphics_set_cursor(c, r);

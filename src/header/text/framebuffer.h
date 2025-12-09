@@ -79,5 +79,9 @@ bool fb_is_in_scrollback(void);        // Check if currently viewing scrollback
 
 // Graphics mode control
 void framebuffer_enable_graphics_mode(void);
+void framebuffer_disable_graphics_mode(void);
+
+// Switch to VGA text mode (80x25)
+void switch_to_text_mode(void);
 
 #endif

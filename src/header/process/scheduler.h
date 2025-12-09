@@ -38,6 +38,11 @@ __attribute__((noreturn)) void scheduler_switch_to_next_process(void);
 void scheduler_enable(void);
 
 /**
+ * Disable scheduler (used during video playback, etc.)
+ */
+void scheduler_disable(void);
+
+/**
  * Check if scheduler is enabled
  */
 bool scheduler_is_enabled(void);
