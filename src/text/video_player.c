@@ -24,6 +24,48 @@ static void wait_vretrace(void) {
     while (!(in(VGA_INPUT_STATUS) & 0x08));
 }
 
+// Reset VGA palette to standard 16 colors for text mode
+static void reset_vga_palette(void) {
+    // Step 1: Reset Attribute Controller to map colors 0-15 directly
+    // Read from 0x3DA to reset flip-flop
+    (void)in(0x3DA);
+    
+    // Set ATC index 0-15 to their direct values (identity mapping)
+    for (uint8_t i = 0; i < 16; i++) {
+        out(0x3C0, i);        // Select ATC register i
+        out(0x3C0, i);        // Set value to i (identity mapping)
+    }
+    
+    // Enable video output (bit 5 of ATC index register)
+    (void)in(0x3DA);
+    out(0x3C0, 0x20);
+    
+    // Step 2: Set DAC palette entries 0-15 to standard CGA colors
+    static const uint8_t palette16[48] = {
+        0x00, 0x00, 0x00,  // 0: Black
+        0x00, 0x00, 0x2A,  // 1: Blue
+        0x00, 0x2A, 0x00,  // 2: Green
+        0x00, 0x2A, 0x2A,  // 3: Cyan
+        0x2A, 0x00, 0x00,  // 4: Red
+        0x2A, 0x00, 0x2A,  // 5: Magenta
+        0x2A, 0x15, 0x00,  // 6: Brown
+        0x2A, 0x2A, 0x2A,  // 7: Light Gray
+        0x15, 0x15, 0x15,  // 8: Dark Gray
+        0x15, 0x15, 0x3F,  // 9: Light Blue
+        0x15, 0x3F, 0x15,  // 10: Light Green
+        0x15, 0x3F, 0x3F,  // 11: Light Cyan
+        0x3F, 0x15, 0x15,  // 12: Light Red
+        0x3F, 0x15, 0x3F,  // 13: Light Magenta
+        0x3F, 0x3F, 0x15,  // 14: Yellow
+        0x3F, 0x3F, 0x3F   // 15: White
+    };
+    
+    out(0x3C8, 0);  // Start at color index 0
+    for (int i = 0; i < 48; i++) {
+        out(0x3C9, palette16[i]);
+    }
+}
+
 // Simple delay using busy wait
 void delay_ms(uint32_t ms) {
     volatile uint32_t total = ms * 100000;
@@ -94,6 +136,10 @@ void play_ascii_video_ex(uint8_t start_row, uint8_t start_col, uint8_t color, ui
     (void)start_col;
     
     volatile uint8_t *vga = (volatile uint8_t *)0xC00B8000;
+    (void)vga;
+    
+    // Reset VGA palette to standard colors (fixes color issues after graphics mode)
+    reset_vga_palette();
     
     // Wait for VGA to stabilize after mode switch
     for (int w = 0; w < 10; w++) {
