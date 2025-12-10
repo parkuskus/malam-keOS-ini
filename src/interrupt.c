@@ -13,6 +13,7 @@
 #include "header/driver/speaker.h"
 #include "header/process/process.h"
 #include "header/process/scheduler.h"
+#include "header/process/environment.h"
 #include "header/memory/paging.h"
 
 /* Access global process list defined in process.c */
@@ -827,6 +828,116 @@ static void syscall(struct InterruptFrame *frame) {
 
             // Write count back to user-space if pointer provided
             if (user_count_ptr) *user_count_ptr = count;
+            break; }
+        
+        case 20: { /* env_add_to_path */
+            char *dir_user = (char *)frame->cpu.general.ebx;
+            bool *ret_ptr = (bool *)frame->cpu.general.ecx;
+            
+            // Copy directory path from user space
+            char kernel_dir[MAX_PATH_LENGTH];
+            uint32_t i;
+            for (i = 0; i < MAX_PATH_LENGTH - 1 && dir_user[i]; i++) {
+                kernel_dir[i] = dir_user[i];
+            }
+            kernel_dir[i] = '\0';
+            
+            // Add to PATH
+            bool success = env_add_to_path(kernel_dir);
+            
+            // Save environment
+            if (success) {
+                env_save();
+            }
+            
+            if (ret_ptr) *ret_ptr = success;
+            break; }
+        
+        case 21: { /* env_remove_from_path */
+            char *dir_user = (char *)frame->cpu.general.ebx;
+            bool *ret_ptr = (bool *)frame->cpu.general.ecx;
+            
+            // Copy directory path from user space
+            char kernel_dir[MAX_PATH_LENGTH];
+            uint32_t i;
+            for (i = 0; i < MAX_PATH_LENGTH - 1 && dir_user[i]; i++) {
+                kernel_dir[i] = dir_user[i];
+            }
+            kernel_dir[i] = '\0';
+            
+            // Remove from PATH
+            bool success = env_remove_from_path(kernel_dir);
+            
+            // Save environment
+            if (success) {
+                env_save();
+            }
+            
+            if (ret_ptr) *ret_ptr = success;
+            break; }
+        
+        case 22: { /* env_find_in_path */
+            char *name_user = (char *)frame->cpu.general.ebx;
+            char *full_path_user = (char *)frame->cpu.general.ecx;
+            bool *ret_ptr = (bool *)frame->cpu.general.edx;
+            
+            // Copy name from user space
+            char kernel_name[MAX_PATH_LENGTH];
+            uint32_t i;
+            for (i = 0; i < MAX_PATH_LENGTH - 1 && name_user[i]; i++) {
+                kernel_name[i] = name_user[i];
+            }
+            kernel_name[i] = '\0';
+            
+            // Search in PATH
+            char kernel_full_path[MAX_PATH_LENGTH];
+            bool found = env_find_in_path(kernel_name, kernel_full_path);
+            
+            // Copy result back to user
+            if (found && full_path_user) {
+                for (i = 0; kernel_full_path[i]; i++) {
+                    full_path_user[i] = kernel_full_path[i];
+                }
+                full_path_user[i] = '\0';
+            }
+            
+            if (ret_ptr) *ret_ptr = found;
+            break; }
+        
+        case 23: { /* env_get_path_string */
+            char *buffer_user = (char *)frame->cpu.general.ebx;
+            uint32_t max_len = frame->cpu.general.ecx;
+            
+            // Get PATH string
+            char kernel_buffer[1024];
+            env_get_path_string(kernel_buffer, sizeof(kernel_buffer));
+            
+            // Copy to user space (limited by max_len)
+            uint32_t i;
+            for (i = 0; i < max_len - 1 && kernel_buffer[i]; i++) {
+                buffer_user[i] = kernel_buffer[i];
+            }
+            buffer_user[i] = '\0';
+            break; }
+        
+        case 24: { /* resolve_path_to_inode */
+            const char *user_path = (const char *)frame->cpu.general.ebx;
+            uint32_t *user_inode_out = (uint32_t *)frame->cpu.general.ecx;
+            
+            // Copy path from user space
+            static char kernel_path_buffer[256];
+            int i;
+            for (i = 0; i < 255 && user_path[i] != '\0'; i++) {
+                kernel_path_buffer[i] = user_path[i];
+            }
+            kernel_path_buffer[i] = '\0';
+            
+            // Resolve path to inode
+            int result = resolve_path_to_inode(kernel_path_buffer);
+            uint32_t inode_result = (result > 0) ? (uint32_t)result : 0;
+            
+            // Copy result back to user space
+            *user_inode_out = inode_result;
             break; }
     }
     // Interrupts will be automatically re-enabled by IRET

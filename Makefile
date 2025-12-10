@@ -41,7 +41,8 @@ OBJS := \
 	$(BIN)/memory/paging.o \
 	$(BIN)/stdlib/string.o \
 	$(BIN)/process/process.o \
-	$(BIN)/process/scheduler.o
+	$(BIN)/process/scheduler.o \
+	$(BIN)/process/environment.o
 
 # ==== PHONY
 .PHONY: build just-build run iso clean dirs disk inserter user-shell user-clock user-snake user-speaker-test user-music-player user-hello user-test insert-shell insert-clock insert-snake insert-speaker-test insert-music-player insert-hello insert-test ulang telanjang hantam testrun
@@ -236,45 +237,45 @@ user-test:
 	@size --target=binary bin/test
 	@rm -f *.o
 
-# ==== Insert music-player ke dalam filesystem (EXT2)
-insert-music-player: inserter user-music-player disk
-	@echo "Inserting music-player into root directory..."
-	@cd bin && ./inserter music-player 2 disk.img
-	@echo "✔ Done writing image: bin/disk.img"
-
-# ==== Insert speaker-test ke dalam filesystem (EXT2)
-insert-speaker-test: inserter user-speaker-test disk
-	@echo "Inserting speaker-test into root directory..."
-	@cd bin && ./inserter speaker-test 2 disk.img
-	@echo "✔ Done writing image: bin/disk.img"
-
-
-# ==== Insert shell ke dalam filesystem (EXT2)
+# ==== Insert programs to /bin (organized and clean)
 insert-shell: inserter user-shell disk
 	@echo "Inserting shell into root directory..."
-	@cd bin && ./inserter shell 2 disk.img
-	@echo "✔ Done writing image: bin/disk.img"
+	@./bin/inserter bin/shell shell bin/disk.img
+	@echo "✔ Done"
 
 insert-clock: inserter user-clock disk
-	@echo "Inserting clock into root directory..."
-	@cd bin && ./inserter clock 2 disk.img
-	@echo "✔ Done writing image: bin/disk.img"
+	@echo "Inserting clock into /bin directory..."
+	@./bin/inserter bin/clock /bin/clock bin/disk.img
+	@echo "✔ Done"
 
-# ==== Insert snake into filesystem (EXT2)
 insert-snake: inserter user-snake disk
-	@echo "Inserting snake into root directory..."
-	@cd bin && ./inserter snake 2 disk.img
-	@echo "✔ Done writing image: bin/disk.img"
+	@echo "Inserting snake into /bin directory..."
+	@./bin/inserter bin/snake /bin/snake bin/disk.img
+	@echo "✔ Done"
+
+insert-music-player: inserter user-music-player disk
+	@echo "Inserting music-player into /bin directory..."
+	@./bin/inserter bin/music-player /bin/music-player bin/disk.img
+	@echo "✔ Done"
+
+insert-speaker-test: inserter user-speaker-test disk
+	@echo "Inserting speaker-test into /bin/speaker-test..."
+	@./bin/inserter bin/speaker-test /bin/speaker-test bin/disk.img
+	@echo "✔ Done"
 
 insert-hello: inserter user-hello disk
-	@echo "Inserting hello into root directory..."
-	@cd bin && ./inserter hello 2 disk.img
-	@echo "✔ Done writing image: bin/disk.img"
+	@echo "Inserting hello into /bin/hello..."
+	@./bin/inserter bin/hello /bin/hello bin/disk.img
+	@echo "✔ Done"
 
 insert-test: inserter user-test disk
-	@echo "Inserting test into root directory..."
-	@cd bin && ./inserter test 2 disk.img
-	@echo "✔ Done writing image: bin/disk.img"
+	@echo "Inserting test into /bin/test..."
+	@./bin/inserter bin/test /bin/test bin/disk.img
+	@echo "✔ Done"
+
+# Insert all programs to /bin
+insert-all: insert-shell insert-clock insert-snake insert-music-player
+	@echo "✔ All programs inserted to /bin"
 
 # ==== Disk image (otomatis dibuat jika belum ada)
 disk: $(DISK_IMG)
@@ -296,14 +297,14 @@ clean-disk:
 	@echo "Disk image removed"
 
 # bikin ulang all the way with fresh disk
-ulang: clean clean-disk user-shell user-clock user-snake user-music-player disk insert-shell insert-clock insert-snake insert-music-player run
+ulang: clean clean-disk user-shell user-clock user-snake user-music-player disk insert-all run
 
-# Minimal: just shell and snake with fresh disk
+# Minimal: just shell and snake with fresh disk  
 telanjang: clean clean-disk user-shell user-snake disk insert-shell insert-snake run
 
 # compile semua tpi disknya sama (no disk clean - might cause corruption!)
 hantam: user-shell user-clock user-snake disk insert-shell insert-clock insert-snake run
 
-# Test with simple programs: shell + hello + test + one more
-testrun: clean clean-disk user-shell user-hello user-test user-clock user-snake user-music-player disk insert-shell insert-hello insert-test insert-clock insert-hello insert-test insert-music-player run
+# Full test with PATH: all programs in /bin
+pathtest: clean clean-disk user-shell user-clock user-snake user-music-player disk insert-all run
 
