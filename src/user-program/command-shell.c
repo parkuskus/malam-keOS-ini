@@ -1376,11 +1376,12 @@ int builtin_exec(char **argv, int argc) {
         return -1;
     }
 
-    // Check if this should run in foreground (interactive programs)
-    // Use basename instead of full path for comparison
-    bool is_foreground = (strcmp_local(basename_buffer, "game") == 0 || 
-                          strcmp_local(basename_buffer, "music-player") == 0 ||
-                          strcmp_local(basename_buffer, "snake") == 0);
+    // Default: run programs in foreground (wait). Only specific daemons
+    // like `clock` should run in background by default.
+    bool is_foreground = true;
+    if (strcmp_local(basename_buffer, "clock") == 0) {
+        is_foreground = false;
+    }
 
     if (is_foreground) {
         // Wait for process to exit

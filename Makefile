@@ -279,7 +279,7 @@ insert-test: inserter user-test disk
 	@echo "✔ Done"
 
 # Insert all programs to /bin
-insert-all: insert-shell insert-clock insert-snake insert-music-player insert-garamnmadu
+insert-all: insert-shell insert-snake insert-clock insert-music-player insert-hello insert-garamnmadu
 	@echo "✔ All programs inserted to /bin"
 
 # ==== Disk image (otomatis dibuat jika belum ada)
@@ -302,14 +302,10 @@ clean-disk:
 	@echo "Disk image removed"
 
 # bikin ulang all the way with fresh disk
-ulang: clean clean-disk user-shell user-clock user-snake user-music-player disk insert-all run
+ulang: clean clean-disk user-shell user-clock user-snake user-music-player user-hello disk insert-all run
 
 # Minimal: just shell and snake with fresh disk  
 telanjang: clean clean-disk user-shell user-snake disk insert-shell insert-snake run
 
-# compile semua tpi disknya sama (no disk clean - might cause corruption!)
+# compile semua tpi disknya sama 
 hantam: user-shell user-clock user-snake disk insert-shell insert-clock insert-snake run
-
-# Full test with PATH: all programs in /bin
-pathtest: clean clean-disk user-shell user-clock user-snake user-music-player disk insert-all run
-
