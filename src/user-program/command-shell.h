@@ -64,6 +64,7 @@ int builtin_rm(char **argv, int argc);
 int builtin_mv(char **argv, int argc);
 int builtin_find(char **argv, int argc);
 int builtin_clear(char **argv, int argc);
+int builtin_write(char **argv, int argc);
 
 
 #endif

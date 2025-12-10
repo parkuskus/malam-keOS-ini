@@ -45,7 +45,7 @@ OBJS := \
 	$(BIN)/process/environment.o
 
 # ==== PHONY
-.PHONY: build just-build run iso clean dirs disk inserter user-shell user-clock user-snake user-speaker-test user-music-player user-hello user-test insert-shell insert-clock insert-snake insert-speaker-test insert-music-player insert-hello insert-test ulang telanjang hantam testrun
+.PHONY: build just-build run iso clean dirs disk inserter user-shell user-clock user-snake user-speaker-test user-music-player user-hello user-test insert-shell insert-clock insert-snake insert-speaker-test insert-music-player insert-hello insert-test insert-garamnmadu ulang telanjang hantam testrun
 
 # VSCode biasanya panggil "build". Ini akan build & RUN qemu.
 build: run
@@ -268,13 +268,18 @@ insert-hello: inserter user-hello disk
 	@./bin/inserter bin/hello /bin/hello bin/disk.img
 	@echo "✔ Done"
 
+insert-garamnmadu: inserter disk
+	@echo "Inserting garamnmadu.txt into root /garamnmadu.txt..."
+	@./bin/inserter garamnmadu.txt /garamnmadu.txt bin/disk.img
+	@echo "✔ Done"
+
 insert-test: inserter user-test disk
 	@echo "Inserting test into /bin/test..."
 	@./bin/inserter bin/test /bin/test bin/disk.img
 	@echo "✔ Done"
 
 # Insert all programs to /bin
-insert-all: insert-shell insert-clock insert-snake insert-music-player
+insert-all: insert-shell insert-clock insert-snake insert-music-player insert-garamnmadu
 	@echo "✔ All programs inserted to /bin"
 
 # ==== Disk image (otomatis dibuat jika belum ada)
