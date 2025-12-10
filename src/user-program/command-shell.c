@@ -303,7 +303,7 @@ int read_line(char *buf, int maxlen) {
             
             // If this is the first word, try to autocomplete command
             if (word_start == 0) {
-                const char *commands[] = {"ls", "cd", "cat", "mkdir", "rm", "cp", "mv", "exec", "ps", "kill", "clear", "find", "grep", "echo", "pwd", "exit", "quit", "clock", "meow", "dog", "bear", "bunny", "fish", "heart", "penguin", "buddha", NULL};
+                const char *commands[] = {"ls", "cd", "cat", "mkdir", "rm", "touch", "cp", "mv", "exec", "ps", "kill", "clear", "find", "grep", "echo", "pwd", "exit", "quit", "clock", "meow", "dog", "bear", "bunny", "fish", "heart", "penguin", "buddha", NULL};
                 const char *match = NULL;
                 int match_count = 0;
                 
@@ -597,9 +597,17 @@ int builtin_ls(char **argv, int argc) {
     struct Ext2DirEntry entries[96];  // Max: 12 blocks × 8 entries/block
     static char name_buf[256];
     
-    int len = strlen_local(cwd);
-    for (int i = 0; i < len && i < 255; i++)
-        name_buf[i] = cwd[i];
+    // Use provided argument as path, otherwise use cwd
+    char target[MAX_PATH_LEN];
+    if (argc >= 2) {
+        make_path(argv[1], target);
+    } else {
+        strcpy_local(target, cwd);
+    }
+
+    int len = strlen_local(target);
+    if (len > 255) len = 255;
+    for (int i = 0; i < len; i++) name_buf[i] = target[i];
     
     struct EXT2DriverRequest req = {
         .name = name_buf,  // Point to buffer!
@@ -613,6 +621,21 @@ int builtin_ls(char **argv, int argc) {
         println("ls: directory too large for buffer");
         return -1;
     } else if (ret != 0) {
+        // If readdir failed, maybe target is a file — try reading it
+        struct EXT2DriverRequest read_check = {
+            .name = name_buf,
+            .name_len = len,
+            .buf = shared_buffer,
+            .buffer_size = 1,
+        };
+        int8_t r2 = syscall_read(&read_check);
+        if (r2 == 0) {
+            // It's a file — print its name
+            syscall_puts(name_buf, len, 0x0F);
+            println("");
+            return 0;
+        }
+
         println("ls: failed to read directory");
         return -1;
     }
@@ -724,6 +747,49 @@ int builtin_mkdir(char **argv, int argc) {
     if (res == 0) return 0;
     else if (res == 1) println("mkdir: directory already exists");
     else println("mkdir: failed to create directory");
+    return -1;
+}
+
+int builtin_touch(char **argv, int argc) {
+    if (argc < 2) {
+        println_color("Usage: touch <path>", 0x0E);
+        return -1;
+    }
+
+    char path[MAX_PATH_LEN];
+    make_path(argv[1], path);
+
+    static char name_buf[256];
+    int len = strlen_local(path);
+    if (len > 255) len = 255;
+    for (int i = 0; i < len; i++) name_buf[i] = path[i];
+
+    struct EXT2DriverRequest req = {
+        .parent_inode = 0, // let kernel resolve path
+        .name = name_buf,
+        .name_len = len,
+        .is_directory = false,
+        .buf = (uint8_t*)0,
+        .buffer_size = 0, // create empty file
+    };
+
+    int8_t res = syscall_writefile(&req);
+    if (res == 0) return 0;
+
+    // If write failed, check if file already exists (readable)
+    struct EXT2DriverRequest check_req = {
+        .name = name_buf,
+        .name_len = len,
+        .buf = shared_buffer,
+        .buffer_size = 1,
+    };
+    int8_t r2 = syscall_read(&check_req);
+    if (r2 == 0) {
+        // File exists (touch should succeed)
+        return 0;
+    }
+
+    println("touch: failed to create file");
     return -1;
 }
 
@@ -1612,6 +1678,7 @@ int run_command(char **argv, int argc) {
     if (strcmp_local(argv[0], "cat") == 0) return builtin_cat(argv, argc);
     if (strcmp_local(argv[0], "mkdir") == 0) return builtin_mkdir(argv, argc);
     if (strcmp_local(argv[0], "rm") == 0) return builtin_rm(argv, argc);
+    if (strcmp_local(argv[0], "touch") == 0) return builtin_touch(argv, argc);
     if (strcmp_local(argv[0], "exit") == 0) return builtin_exit(argv, argc);
     if (strcmp_local(argv[0], "quit") == 0) return builtin_exit(argv, argc);
     if (strcmp_local(argv[0], "exec") == 0) return builtin_exec(argv, argc);
