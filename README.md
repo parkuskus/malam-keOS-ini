@@ -1,5 +1,7 @@
 ![mascot](mascot.gif)
+
 <img width="1918" height="1079" alt="image" src="https://github.com/user-attachments/assets/ed589ec9-c9af-46e2-9099-adc2616995e0" />
+
 https://github.com/user-attachments/assets/a577bb2d-29a8-4d79-a2cd-5dbe8200336f
 
 # Malam KeOS ini
