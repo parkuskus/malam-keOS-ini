@@ -600,7 +600,7 @@ bool fb_is_in_scrollback(void) {
 }
 
 void puts(const char* str, uint32_t len, uint8_t color) {
-    const uint8_t MAX_USABLE_ROW = VGA_ROWS - 2; // Row 23
+    const uint8_t MAX_USABLE_ROW = VGA_ROWS - 1; // Row 24
     
     // In graphics mode, erase cursor before writing
     if (graphics_mode_active) {
@@ -608,16 +608,16 @@ void puts(const char* str, uint32_t len, uint8_t color) {
     }
     
     for (uint32_t i = 0; i < len; i++) {
-        // Check if we're at row 24 before processing character
-        if (fb_cursor_row >= VGA_ROWS - 1) {
-            fb_scroll_up(fb_cursor_row - MAX_USABLE_ROW);
-            fb_cursor_row = MAX_USABLE_ROW;
-        }
-        
         char c = str[i];
         if (c == '\n') {
             fb_cursor_row++;
             fb_cursor_col = 0;
+            
+            // Scroll if we've moved past row 24
+            if (fb_cursor_row >= VGA_ROWS) {
+                fb_scroll_up(1);
+                fb_cursor_row = MAX_USABLE_ROW;
+            }
         } else if (c == '\b') {
             if (fb_cursor_col > 0) {
                 fb_cursor_col--;
@@ -629,6 +629,12 @@ void puts(const char* str, uint32_t len, uint8_t color) {
                 if (++fb_cursor_col >= VGA_COLS) {
                     fb_cursor_col = 0;
                     fb_cursor_row++;
+                    
+                    // Scroll if we've wrapped to a new row and it's past row 24
+                    if (fb_cursor_row >= VGA_ROWS) {
+                        fb_scroll_up(1);
+                        fb_cursor_row = MAX_USABLE_ROW;
+                    }
                 }
             }
         } else {
@@ -637,12 +643,13 @@ void puts(const char* str, uint32_t len, uint8_t color) {
             if (fb_cursor_col >= VGA_COLS) {
                 fb_cursor_col = 0;
                 fb_cursor_row++;
+                
+                // Scroll if we've wrapped to a new row and it's past row 24
+                if (fb_cursor_row >= VGA_ROWS) {
+                    fb_scroll_up(1);
+                    fb_cursor_row = MAX_USABLE_ROW;
+                }
             }
-        }
-        
-        if (fb_cursor_row >= VGA_ROWS) {
-            fb_scroll_up(1);
-            fb_cursor_row = VGA_ROWS - 1;
         }
     }
     framebuffer_set_cursor(fb_cursor_row, fb_cursor_col);
@@ -657,7 +664,7 @@ void puts(const char* str, uint32_t len, uint8_t color) {
 }
 
 void puts_bg(const char* str, uint32_t len, uint8_t fg_color, uint8_t bg_color) {
-    const uint8_t MAX_USABLE_ROW = VGA_ROWS - 2; // Row 23
+    const uint8_t MAX_USABLE_ROW = VGA_ROWS - 1; // Row 24
     
     // In graphics mode, erase cursor before writing
     if (graphics_mode_active) {
@@ -665,16 +672,16 @@ void puts_bg(const char* str, uint32_t len, uint8_t fg_color, uint8_t bg_color) 
     }
     
     for (uint32_t i = 0; i < len; i++) {
-        // Check if we're at row 24 before processing character
-        if (fb_cursor_row >= VGA_ROWS - 1) {
-            fb_scroll_up(fb_cursor_row - MAX_USABLE_ROW);
-            fb_cursor_row = MAX_USABLE_ROW;
-        }
-        
         char c = str[i];
         if (c == '\n') {
             fb_cursor_row++;
             fb_cursor_col = 0;
+            
+            // Scroll if we've moved past row 24
+            if (fb_cursor_row >= VGA_ROWS) {
+                fb_scroll_up(1);
+                fb_cursor_row = MAX_USABLE_ROW;
+            }
         } else if (c == '\b') {
             if (fb_cursor_col > 0) {
                 fb_cursor_col--;
@@ -686,6 +693,12 @@ void puts_bg(const char* str, uint32_t len, uint8_t fg_color, uint8_t bg_color) 
                 if (++fb_cursor_col >= VGA_COLS) {
                     fb_cursor_col = 0;
                     fb_cursor_row++;
+                    
+                    // Scroll if we've wrapped to a new row and it's past row 24
+                    if (fb_cursor_row >= VGA_ROWS) {
+                        fb_scroll_up(1);
+                        fb_cursor_row = MAX_USABLE_ROW;
+                    }
                 }
             }
         } else {
@@ -694,12 +707,13 @@ void puts_bg(const char* str, uint32_t len, uint8_t fg_color, uint8_t bg_color) 
             if (fb_cursor_col >= VGA_COLS) {
                 fb_cursor_col = 0;
                 fb_cursor_row++;
+                
+                // Scroll if we've wrapped to a new row and it's past row 24
+                if (fb_cursor_row >= VGA_ROWS) {
+                    fb_scroll_up(1);
+                    fb_cursor_row = MAX_USABLE_ROW;
+                }
             }
-        }
-        
-        if (fb_cursor_row >= VGA_ROWS) {
-            fb_scroll_up(1);
-            fb_cursor_row = VGA_ROWS - 1;
         }
     }
     framebuffer_set_cursor(fb_cursor_row, fb_cursor_col);

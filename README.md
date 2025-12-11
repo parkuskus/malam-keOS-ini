@@ -2,7 +2,7 @@
 
 https://github.com/user-attachments/assets/a577bb2d-29a8-4d79-a2cd-5dbe8200336f
 
-
+![mascot](mascot.gif)
 
 # Malam KeOS ini
 Tugas Besar IF2130 - Sistem Operasi 2025/2026,

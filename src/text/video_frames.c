@@ -20766,7 +20766,7 @@ const uint32_t video_frame_offsets[2801] = {
 };
 
 const uint32_t VIDEO_FRAME_COUNT = 2800;
-const uint32_t VIDEO_FRAME_DELAY_MS = 50;
+const uint32_t VIDEO_FRAME_DELAY_MS = 66;
 const uint32_t VIDEO_WIDTH = 80;
 const uint32_t VIDEO_HEIGHT = 25;
 const uint32_t VIDEO_RLE_DATA_SIZE = 655042;
