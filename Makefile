@@ -189,6 +189,42 @@ user-music-player: | dirs
 	@size --target=binary bin/music-player
 	@rm -f *.o
 
+user-snake: | dirs
+	@echo "Building snake..."
+	@$(AS) $(AFLAGS) src/user-program/crt0.s -o crt0.o
+	@$(CC) -m32 -ffreestanding -nostdlib -fno-pie -Iheader -Isrc -c src/user-program/snake.c -o snake.o
+	@$(CC) -m32 -ffreestanding -nostdlib -fno-pie -Iheader -Isrc -c src/user-program/command-shell.c -o command-shell.o
+	@$(CC) -m32 -ffreestanding -nostdlib -fno-pie -Iheader -Isrc -c src/stdlib/string.c -o string.o
+
+	@$(LD) -T src/user-program/user-linker.ld -m elf_i386 --oformat=binary \
+		crt0.o snake.o command-shell.o string.o -o bin/snake
+	@echo "✔ Linked -> bin/snake (flat binary user program)"
+
+	@$(LD) -T src/user-program/user-linker.ld -m elf_i386 --oformat=elf32-i386 \
+		crt0.o snake.o command-shell.o string.o -o bin/snake_elf
+	@echo "✔ Linked -> bin/snake_elf (ELF32 debug version)"
+
+	@size --target=binary bin/snake
+	@rm -f *.o
+
+user-hello: | dirs
+	@echo "Building hello..."
+	@$(AS) $(AFLAGS) src/user-program/crt0.s -o crt0.o
+	@$(CC) -m32 -ffreestanding -nostdlib -fno-pie -Iheader -Isrc -c src/user-program/hello.c -o hello.o
+	@$(CC) -m32 -ffreestanding -nostdlib -fno-pie -Iheader -Isrc -c src/user-program/command-shell.c -o command-shell.o
+	@$(CC) -m32 -ffreestanding -nostdlib -fno-pie -Iheader -Isrc -c src/stdlib/string.c -o string.o
+
+	@$(LD) -T src/user-program/user-linker.ld -m elf_i386 --oformat=binary \
+		crt0.o hello.o command-shell.o string.o -o bin/hello
+	@echo "✔ Linked -> bin/hello (flat binary user program)"
+
+	@$(LD) -T src/user-program/user-linker.ld -m elf_i386 --oformat=elf32-i386 \
+		crt0.o hello.o command-shell.o string.o -o bin/hello_elf
+	@echo "✔ Linked -> bin/hello_elf (ELF32 debug version)"
+
+	@size --target=binary bin/hello
+	@rm -f *.o
+
 # ==== Insert music-player ke dalam filesystem (EXT2)
 insert-music-player: inserter user-music-player disk
 	@echo "Inserting music-player into root directory..."
@@ -213,6 +249,22 @@ insert-clock: inserter user-clock disk
 	@cd bin && ./inserter clock 2 disk.img
 	@echo "✔ Done writing image: bin/disk.img"
 
+insert-snake: inserter user-snake disk
+	@echo "Inserting snake into root directory..."
+	@cd bin && ./inserter snake 2 disk.img
+	@echo "✔ Done writing image: bin/disk.img"
+
+insert-hello: inserter user-hello disk
+	@echo "Inserting hello into root directory..."
+	@cd bin && ./inserter hello 2 disk.img
+	@echo "✔ Done writing image: bin/disk.img"
+
+insert-garamnmadu: inserter disk
+	@echo "Inserting garamnmadu.txt into root /garamnmadu.txt..."
+	@./bin/inserter garamnmadu.txt 2 bin/disk.img
+	@echo "✔ Done"
+
+
 # ==== Disk image (otomatis dibuat jika belum ada)
 disk: $(DISK_IMG)
 
@@ -228,10 +280,7 @@ clean:
 	@echo "Clean"
 
 # bikin ulang all the way
-ulang: clean disk user-shell user-clock user-music-player insert-shell insert-music-player insert-clock run
-
-telanjang: clean disk user-shell insert-shell run
+ulang: clean disk insert-shell insert-music-player insert-hello insert-clock insert-snake insert-garamnmadu run
 
 # compile semua tpi disknya sama
-hantam: disk user-shell user-clock insert-shell insert-clock run
-
+hantam: disk insert-shell insert-music-player insert-hello insert-clock insert-snake insert-garamnmadu run
