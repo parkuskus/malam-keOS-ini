@@ -837,6 +837,46 @@ int builtin_mv(char **argv, int argc) {
     make_path(argv[1], src_path);
     make_path(argv[2], dst_path);
 
+    // Extract source filename from src_path
+    char src_filename[64];
+    int src_path_len = strlen_local(src_path);
+    int last_slash = -1;
+    for (int i = 0; i < src_path_len; i++) {
+        if (src_path[i] == '/') last_slash = i;
+    }
+    int fn_idx = 0;
+    for (int i = last_slash + 1; i < src_path_len && fn_idx < 63; i++) {
+        src_filename[fn_idx++] = src_path[i];
+    }
+    src_filename[fn_idx] = '\0';
+
+    // Check if destination is a directory by trying to read it as dir
+    static char check_name_buf[256];
+    int dst_len = strlen_local(dst_path);
+    for (int i = 0; i < dst_len && i < 255; i++)
+        check_name_buf[i] = dst_path[i];
+    check_name_buf[dst_len] = '\0';
+
+    struct Ext2DirEntry check_entries[8];
+    struct EXT2DriverRequest check_req = {
+        .name = check_name_buf,
+        .name_len = dst_len,
+        .buffer_size = sizeof(check_entries),
+        .buf = (uint8_t*)check_entries,
+    };
+    
+    int8_t check_res = syscall_readdir(&check_req);
+    if (check_res == 0) {
+        // Destination is a directory, append source filename
+        if (dst_path[dst_len - 1] != '/') {
+            dst_path[dst_len++] = '/';
+        }
+        for (int i = 0; src_filename[i] && dst_len < MAX_PATH_LEN - 1; i++) {
+            dst_path[dst_len++] = src_filename[i];
+        }
+        dst_path[dst_len] = '\0';
+    }
+
     // Read source file
     static char src_name_buf[256];
     int src_len = strlen_local(src_path);
@@ -858,7 +898,7 @@ int builtin_mv(char **argv, int argc) {
 
     // Write to destination
     static char dst_name_buf[256];
-    int dst_len = strlen_local(dst_path);
+    dst_len = strlen_local(dst_path);
     for (int i = 0; i < dst_len && i < 255; i++)
         dst_name_buf[i] = dst_path[i];
 

@@ -35,7 +35,7 @@ void kernel_setup(void)
     initialize_idt();
     
     // 3) Play Bad Apple ASCII video at boot (before graphics init, in text mode)
-    play_ascii_video(0, 0, 0x0F);  // row=0, col=0, white color
+    // play_ascii_video(0, 0, 0x0F);  // row=0, col=0, white color
     
     // 4) Activate keyboard interrupt
     keyboard_init();
