@@ -1,6 +1,7 @@
 # Malam KeOS ini
 Tugas Besar IF2130 - Sistem Operasi 2025/2026
-![mascot](mascot.gif)
+
+<img width="1918" height="1079" alt="mascot" src="mascot.gif">
 
 <img width="1918" height="1079" alt="image" src="https://github.com/user-attachments/assets/ed589ec9-c9af-46e2-9099-adc2616995e0" />
 
@@ -197,7 +198,7 @@ make hantam
 | `ps` | `ps` | List proses yang berjalan |
 | `kill` | `kill <pid>` | Terminate proses berdasarkan PID |
 
-### Easter Eggs 🎉
+### yang ini keren si jujur
 
 | Command | Deskripsi |
 |---------|-----------|
