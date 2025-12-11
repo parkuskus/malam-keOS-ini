@@ -167,6 +167,7 @@ make hantam
 | `pwd` | `pwd` | Print working directory |
 | `mkdir` | `mkdir <name>` | Buat folder baru |
 | `rm` | `rm <name>` | Hapus file atau folder kosong |
+| `touch` | `touch <file>` | Buat file kosong baru |
 | `cat` | `cat <file>` | Tampilkan isi file sebagai text |
 | `cp` | `cp <src> <dst>` | Copy file (support copy ke folder) |
 | `mv` | `mv <src> <dst>` | Pindah/rename file atau folder |
@@ -185,9 +186,8 @@ make hantam
 |---------|--------|-----------|
 | `clear` | `clear` | Bersihkan layar |
 | `echo` | `echo <text>` | Print text ke layar |
-| `help` | `help` | Tampilkan bantuan |
-| `whoami` | `whoami` | Tampilkan user saat ini |
-| `exit` | `exit [code]` | Keluar dari shell |
+| `slowcat` | `slowcat <file>` | Tampilkan isi file dengan efek ketik lambat |
+| `exit` / `quit` | `exit [code]` | Keluar dari shell |
 
 ### Program Execution
 
@@ -196,6 +196,20 @@ make hantam
 | `exec` | `exec <program>` | Jalankan program (clock, music-player, dll) |
 | `ps` | `ps` | List proses yang berjalan |
 | `kill` | `kill <pid>` | Terminate proses berdasarkan PID |
+
+### Easter Eggs 🎉
+
+| Command | Deskripsi |
+|---------|-----------|
+| `meow` | ASCII art kucing |
+| `dog` | ASCII art anjing |
+| `bear` | ASCII art beruang |
+| `bunny` | ASCII art kelinci |
+| `fish` | ASCII art ikan |
+| `heart` | ASCII art hati |
+| `penguin` | ASCII art pinguin |
+| `buddha` | ASCII art Buddha dengan efek slow |
+| `bad-apple` | Mainkan video Bad Apple ASCII art |
 
 ## 🎵 User Programs
 
@@ -217,7 +231,13 @@ Memutar musik melalui PC speaker. Kontrol:
 ```bash
 exec snake
 ```
-Game snake klasik dengan kontrol arrow keys.
+Game snake dengan kontrol arrow keys.
+
+### Bad Apple Video
+```bash
+bad-apple
+```
+Mainkan video Bad Apple dalam bentuk ASCII art dengan musik PC speaker.
 
 ## 🎨 Tampilan
 
@@ -279,6 +299,6 @@ OS ini menggunakan **VGA Graphics Mode** dengan fitur:
 
 ---
 
-*Pesan terakhir dariku*
+*Pesan terakhir dariku,*
 *Semoga kita semua lebih disayang oleh tuhan setelah mengerjakan tubes 3 bulan ini*
 
