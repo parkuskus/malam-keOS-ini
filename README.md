@@ -30,11 +30,6 @@ https://github.com/user-attachments/assets/a577bb2d-29a8-4d79-a2cd-5dbe8200336f
 │   ├── ch3/
 │   └── ch4/
 │
-├── .vscode/                # Config editor
-│   ├── launch.json
-│   ├── settings.json
-│   └── tasks.json
-│
 ├── bin/                    # Output binaries (kernel, user programs)
 │
 ├── other/                  # Misc / utilities
