@@ -1,9 +1,6 @@
 # Malam KeOS ini
 Tugas Besar IF2130 - Sistem Operasi 2025/2026
-
-<p align="center">
-  <img src="mascot.gif" alt="mascot" width="300"/>
-</p>
+![mascot](mascot.gif)
 
 <img width="1918" height="1079" alt="image" src="https://github.com/user-attachments/assets/ed589ec9-c9af-46e2-9099-adc2616995e0" />
 
@@ -165,7 +162,7 @@ make hantam
 
 | Command | Syntax | Deskripsi |
 |---------|--------|-----------|
-| `cd` | `cd <dir>` | Pindah direktori (support `..` untuk naik) |
+| `cd` | `cd <dir>` | Pindah direktori |
 | `ls` | `ls` | List isi direktori saat ini |
 | `pwd` | `pwd` | Print working directory |
 | `mkdir` | `mkdir <name>` | Buat folder baru |
