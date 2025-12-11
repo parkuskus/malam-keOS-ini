@@ -300,6 +300,9 @@ OS ini menggunakan **VGA Graphics Mode** dengan fitur:
 
 ---
 
+### License
+This project is licensed under the <u><a href="https://github.com/labsister23/tugas-besar-os-malam_keos_ini/blob/main/LICENSE">MIT</a></u> License.
+
 *Pesan terakhir dariku,*
 *Semoga kita semua lebih disayang oleh tuhan setelah mengerjakan tubes 3 bulan ini*
 
