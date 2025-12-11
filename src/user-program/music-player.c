@@ -227,9 +227,9 @@ struct Note megalovania[] = {
 };
 
 void play_melody(struct Note *melody, const char *title) {
-    syscall_puts("\nPlaying: ", 10, 0x0B);
+    syscall_puts("\nPlaying: ", 10, 0x0F);
     syscall_puts(title, strlen_local(title), 0x0F);
-    syscall_puts("\n", 1, 0x0B);
+    syscall_puts("\n", 1, 0x0F);
     
     for (int i = 0; melody[i].duration != 0; i++) {
         if (melody[i].freq == REST) {
@@ -246,28 +246,28 @@ void play_melody(struct Note *melody, const char *title) {
         char c = syscall_getchar_nonblock();
         if (c == 'q' || c == 'Q') {
             syscall_speaker_stop();
-            syscall_puts("\nStopped.\n", 10, 0x0E);
+            syscall_puts("\nStopped.\n", 10, 0x0F);
             return;
         }
     }
     
-    syscall_puts("Done!\n", 6, 0x0A);
+    syscall_puts("Done!\n", 6, 0x0F);
 }
 
 void show_menu(void) {
     syscall_clear_screen();
-    syscall_puts("\n=== MUSIC PLAYER ===\n\n", 23, 0x0B);
+    syscall_puts("\n=== MUSIC PLAYER ===\n\n", 23, 0x0F);
     syscall_puts("1. Happy Birthday\n", 18, 0x0F);
     syscall_puts("2. Twinkle Twinkle Little Star\n", 31, 0x0F);
     syscall_puts("3. Super Mario Bros\n", 20, 0x0F);
-    syscall_puts("4. Star Wars Imperial March\n", 29, 0x0F);
-    syscall_puts("5. Nokia Ringtone\n", 19, 0x0F);
-    syscall_puts("6. Take On Me\n", 15, 0x0F);
+    syscall_puts("4. Star Wars Imperial March\n", 28, 0x0F);
+    syscall_puts("5. Nokia Ringtone\n", 18, 0x0F);
+    syscall_puts("6. Take On Me\n", 14, 0x0F);
     syscall_puts("7. Megalovania\n", 15, 0x0F);
-    syscall_puts("8. Garam & Madu\n", 17, 0x0F);
-    syscall_puts("Q. Quit\n\n", 9, 0x0E);
-    syscall_puts("Press Q during playback to stop.\n", 34, 0x07);
-    syscall_puts("\nSelect song: ", 14, 0x0B);
+    syscall_puts("8. Garam & Madu\n", 16, 0x0F);
+    syscall_puts("Q. Quit\n\n", 9, 0x0F);
+    syscall_puts("Press Q during playback to stop.\n", 33, 0x0F);
+    syscall_puts("\nSelect song: ", 14, 0x0F);
 }
 
 int main(void) {
@@ -308,19 +308,19 @@ int main(void) {
             case 'q':
             case 'Q':
                 syscall_speaker_stop();  // Make sure speaker is stopped
-                syscall_puts("\nExiting music player...\n", 25, 0x0A);
+                syscall_puts("\nExiting music player...\n", 25, 0x0F);
                 // Small delay to ensure message is visible
                 for (volatile uint32_t i = 0; i < 1000000; i++);
                 should_exit = true;
                 break;
             default:
-                syscall_puts("\nInvalid choice!\n", 17, 0x0C);
+                syscall_puts("\nInvalid choice!\n", 17, 0x0F);
                 for (volatile uint32_t i = 0; i < 5000000; i++);
                 break;
         }
         
         if (choice >= '1' && choice <= '7') {
-            syscall_puts("\nPress any key to continue...", 29, 0x07);
+            syscall_puts("\nPress any key to continue...", 29, 0x0F);
             syscall_getchar();
         }
     }

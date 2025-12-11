@@ -8,7 +8,7 @@ int main(void) {
     user_putln("Welcome to Malam KeOS Shell");
 
     while (1) {
-        user_puts_color("cibai", 0x02);           // green
+        user_puts_color("sopan", 0x02);           // green
         user_puts_color("@", 0x08);              // grey
         user_puts_color("malam-keOS-ini", 0x09); // blue
         user_puts_color(cwd, 0x09);              // blue (path)

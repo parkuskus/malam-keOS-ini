@@ -97,7 +97,7 @@ static void init_game(void) {
 static void draw_game(void) {
     syscall_clear_screen();
     
-    syscall_puts("\n=== SNAKE ===  Score: ", 23, 0x0E);
+    syscall_puts("\n=== SNAKE ===  Score: ", 23, 0x0F);
     
     char score_str[10];
     uint8_t score_len;
@@ -234,14 +234,14 @@ int main(void) {
     }
     
     syscall_clear_screen();
-    syscall_puts("\n\nGAME OVER!\n", 13, 0x0C);
+    syscall_puts("\n\nGAME OVER!\n", 13, 0x0F);
     syscall_puts("Final Score: ", 13, 0x0F);
     
     char score_str[10];
     uint8_t score_len;
     convert_score_to_string(score_str, score, &score_len);
     syscall_puts(score_str, score_len, 0x0F);
-    syscall_puts("\n\nPress any key to exit...\n", 26, 0x07);
+    syscall_puts("\n\nPress any key to exit...\n", 26, 0x0F);
     
     syscall_getchar();
     
