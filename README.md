@@ -13,7 +13,7 @@ https://github.com/user-attachments/assets/a577bb2d-29a8-4d79-a2cd-5dbe8200336f
 | ------------------------------ | -------- |
 | Muhammad Aufar Rizqy Kusuma    | 13524061 |
 | Bryan Pratama Putra Hendra     | 13524067 |
-| Athilla Zaidan Zidna Fann      | 13524078 |
+| Athilla Zaidan Zidna Fann      | 13524068 |
 | Philipp Hamara                 | 13524101 |
 
 ```
