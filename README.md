@@ -79,11 +79,15 @@ https://github.com/user-attachments/assets/a577bb2d-29a8-4d79-a2cd-5dbe8200336f
 │   │   ├── command-shell.c
 │   │   ├── command-shell.h
 │   │   ├── crt0.s
+│   │   ├── hello.c
 │   │   ├── music-player.c
-│   │   ├── speaker-test.c
+│   │   ├── snake.c
 │   │   ├── user-linker.ld
-│   │   ├── user-shell.c
-│   │   └── video/
+│   │   └── user-shell.c
+│   │
+│   ├── video/              # Bad Apple ASCII frames
+│   │   ├── ascii_frames/
+│   │   └── ...
 │   │
 │   ├── idt.c
 │   ├── interrupt.c
@@ -93,11 +97,14 @@ https://github.com/user-attachments/assets/a577bb2d-29a8-4d79-a2cd-5dbe8200336f
 │   ├── keyboard.c
 │   └── linker.ld
 │
-├── menu.lst               # GRUB multiboot configuration
+├── garamnmadu.txt         
+├── LICENSE                # MIT License
 ├── Makefile               # Build script
-├── README.md
+├── mascot.gif
 ├── mascot.jpg
-└── storage.bin
+├── menu.lst               
+├── README.md
+└── storage.bin            # Disk image
 
 ```
 
