@@ -723,6 +723,9 @@ static bool ext2_create_dir_at(uint32_t parent, const char *name, uint8_t name_l
         free_block(lba); free_inode(ino); return false;
     }
 
+    // Reload parent inode karena dir_add mungkin sudah mengubahnya
+    if (!load_inode(parent, &p)) return false;
+
     // update linkcount parent
     p.links_count++;
     if (!store_inode(parent, &p)) return false;
@@ -861,6 +864,9 @@ bool ext2_create_dir(const char *path) {
 
     uint8_t base_len = (uint8_t)strlen_local(base);
     if (!dir_add(parent, ino, base, base_len, EXT2_FT_DIR)) { free_block(lba); free_inode(ino); return false; }
+
+    // Reload parent inode karena dir_add mungkin sudah mengubahnya
+    if (!load_inode(parent, &p)) return false;
 
     p.links_count++;
     if (!store_inode(parent, &p)) return false;
