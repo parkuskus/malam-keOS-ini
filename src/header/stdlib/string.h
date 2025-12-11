@@ -52,4 +52,39 @@ int memcmp(const void *s1, const void *s2, size_t n);
 */
 void *memmove(void *dest, const void *src, size_t n);
 
+/**
+ * Calculate the length of a string
+ * 
+ * @param str Pointer to null-terminated string
+ * @return Length of string (excluding null terminator)
+ */
+size_t strlen(const char *str);
+
+/**
+ * Compare two strings
+ * 
+ * @param s1 First string
+ * @param s2 Second string
+ * @return 0 if equal, <0 if s1 < s2, >0 if s1 > s2
+ */
+int strcmp(const char *s1, const char *s2);
+
+/**
+ * Copy string from src to dest
+ * 
+ * @param dest Destination buffer
+ * @param src Source string
+ * @return Pointer to dest
+ */
+char *strcpy(char *dest, const char *src);
+
+/**
+ * Concatenate src to dest
+ * 
+ * @param dest Destination string
+ * @param src Source string to append
+ * @return Pointer to dest
+ */
+char *strcat(char *dest, const char *src);
+
 #endif

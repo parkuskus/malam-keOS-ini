@@ -52,25 +52,36 @@ bool disk_write_blocks(const void *buf, uint32_t lba, uint8_t count)
 
 int main(int argc, char *argv[])
 {
-    if (argc < 4)
+    if (argc < 2)
     {
-        fprintf(stderr, "Usage: ./inserter <file_to_insert> <parent_inode> <storage.bin>\n");
+        fprintf(stderr, "Usage: ./inserter <file_to_insert> [destination_path] [storage.bin]\n");
+        fprintf(stderr, "  file_to_insert: Path to binary file (e.g., bin/shell)\n");
+        fprintf(stderr, "  destination_path: Optional. Path in filesystem (e.g., /bin/shell). Default: /<filename>\n");
+        fprintf(stderr, "  storage.bin: Optional. Disk image file. Default: bin/disk.img\n");
         exit(1);
     }
 
-    // Alokasi buffer 4 MiB untuk image dan file
-    image_storage = malloc(4 * 1024 * 1024);
-    file_buffer = malloc(4 * 1024 * 1024);
-    read_buffer = malloc(4 * 1024 * 1024);
+    // Alokasi buffer 16 MiB untuk image dan file
+    image_storage = malloc(16 * 1024 * 1024);
+    file_buffer = malloc(16 * 1024 * 1024);
+    read_buffer = malloc(16 * 1024 * 1024);
+
+    // Alokasi buffer 16 MiB untuk image dan file
+    image_storage = malloc(16 * 1024 * 1024);
+    file_buffer = malloc(16 * 1024 * 1024);
+    read_buffer = malloc(16 * 1024 * 1024);
+
+    // Determine storage file path
+    const char *storage_path = (argc >= 4) ? argv[3] : "bin/disk.img";
 
     // Baca image disk ke memori
-    FILE *fptr = fopen(argv[3], "rb");
+    FILE *fptr = fopen(storage_path, "rb");
     if (!fptr)
     {
         perror("Error opening storage file");
         exit(1);
     }
-    fread(image_storage, 4 * 1024 * 1024, 1, fptr);
+    fread(image_storage, 16 * 1024 * 1024, 1, fptr);
     fclose(fptr);
 
     // Baca file target ke memori
@@ -90,83 +101,72 @@ int main(int argc, char *argv[])
         fclose(fptr_target);
     }
 
-    printf("Filename : %s\n", argv[1]);
-    printf("Filesize : %ld bytes\n", filesize);
+    printf("Source file: %s\n", argv[1]);
+    printf("File size  : %ld bytes\n", filesize);
+
+    // Determine destination path in filesystem
+    const char *dest_path;
+    char full_path_buffer[256];
+    if (argc >= 3) {
+        dest_path = argv[2];
+    } else {
+        // Extract filename from source path
+        const char *filename = strrchr(argv[1], '/');
+        if (filename) {
+            filename++; // Skip the '/'
+        } else {
+            filename = argv[1];
+        }
+        dest_path = filename;
+    }
+    
+    // Ensure path starts with '/' for API consistency
+    if (dest_path[0] != '/') {
+        snprintf(full_path_buffer, sizeof(full_path_buffer), "/%s", dest_path);
+        dest_path = full_path_buffer;
+    }
+    
+    printf("Destination: %s\n", dest_path);
 
     // Inisialisasi EXT2 dengan fungsi blok emulator
-    // Catatan: kalau versi ext2.c kamu masih pakai (uint32_t, uint32_t),
-    // ubah signature-nya agar sesuai versi host ini
-    initialize_filesystem_ext2(32768, 1024); // misal total blok 32768, inode 1024
+    initialize_filesystem_ext2(32768, 1024);
 
-    struct EXT2DriverRequest request;
-    struct EXT2DriverRequest reqread;
-    bool is_replace = false;
-
-    uint8_t filename_length = strlen(argv[1]);
-    request.buf = file_buffer;
-    request.buffer_size = filesize;
-    request.name = argv[1];
-    request.name_len = filename_length;
-    request.is_directory = false;
-    sscanf(argv[2], "%u", &request.parent_inode);
-
-    // Baca dulu untuk cek duplikat
-    reqread = request;
-    reqread.buf = read_buffer;
-    int retcode = read(&reqread);
-    if (retcode == 0)
-    {
-        bool same = true;
-        for (uint32_t i = 0; i < filesize; i++)
-        {
-            if (read_buffer[i] != file_buffer[i])
-            {
-                same = false;
-                break;
-            }
-        }
-        printf(same ? "File already identical in image.\n" : "File exists but different content.\n");
-        if (!same)
-            is_replace = true;
+    // Create /bin directory if destination is in /bin
+    if (strncmp(dest_path, "/bin/", 5) == 0) {
+        printf("Creating /bin directory...\n");
+        ext2_create_dir("/bin");
     }
 
-    // Tulis file baru
-    retcode = write(&request);
-
-    // If file exists (retcode == 1), try to replace it
-    if (retcode == 1) {
-        printf("File exists, attempting to replace...\n");
-        
-        // Try to delete first
-        int del_ret = delete(&request);
-        if (del_ret != 0) {
-            printf("Error: Failed to delete existing file (code %d)\n", del_ret);
-        } else {
-            printf("Old file deleted, writing new one...\n");
-            retcode = write(&request);
-        }
+    // Use ext2_write_file API instead of old DriverRequest
+    printf("Writing file to filesystem...\n");
+    
+    // Delete old file if exists
+    ext2_delete(dest_path);
+    
+    // Create and write new file
+    if (!ext2_create_file(dest_path)) {
+        printf("✗ Error: Failed to create file\n");
+        goto cleanup;
     }
+    
+    if (!ext2_write_file(dest_path, file_buffer, filesize, 0)) {
+        printf("✗ Error: Failed to write file data\n");
+        goto cleanup;
+    }
+    
+    printf("✔ Write success\n");
 
-    // Check final result
-    if (retcode == 0)
-        puts("✔ Write success");
-    else if (retcode == 1)
-        puts("✗ Error: File/folder name already exists");
-    else if (retcode == 2)
-        puts("✗ Error: Invalid parent node index");
-    else if (retcode == 3)
-        puts("✗ Error: File not found");
-    else if (retcode == -1)
-        puts("✗ Error: General filesystem error");
-    else
-        printf("✗ Error: Unknown error (code %d)\n", retcode);
-
-
+cleanup:
     // Simpan hasil image kembali ke file storage
-    fptr = fopen(argv[3], "wb");
-    fwrite(image_storage, 4 * 1024 * 1024, 1, fptr);
+    fptr = fopen(storage_path, "wb");
+    fwrite(image_storage, 16 * 1024 * 1024, 1, fptr);
     fclose(fptr);
 
     printf("Done writing image.\n");
+    
+    free(image_storage);
+    free(file_buffer);
+    free(read_buffer);
+    
     return 0;
 }

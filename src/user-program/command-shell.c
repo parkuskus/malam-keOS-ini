@@ -119,6 +119,35 @@ void syscall_get_processes(void *buf, uint32_t buf_size, uint32_t *out_count) {
     syscall(13, (uint32_t)buf, buf_size, (uint32_t)out_count);
 }
 
+/* Environment variable syscalls */
+bool syscall_env_add_to_path(const char *dir) {
+    bool ret = false;
+    syscall(20, (uint32_t)dir, (uint32_t)&ret, 0);
+    return ret;
+}
+
+bool syscall_env_remove_from_path(const char *dir) {
+    bool ret = false;
+    syscall(21, (uint32_t)dir, (uint32_t)&ret, 0);
+    return ret;
+}
+
+bool syscall_env_find_in_path(const char *name, char *full_path_out) {
+    bool ret = false;
+    syscall(22, (uint32_t)name, (uint32_t)full_path_out, (uint32_t)&ret);
+    return ret;
+}
+
+void syscall_env_get_path_string(char *buffer, uint32_t max_len) {
+    syscall(23, (uint32_t)buffer, max_len, 0);
+}
+
+uint32_t syscall_resolve_path_to_inode(const char *path) {
+    uint32_t inode = 0;
+    syscall(24, (uint32_t)path, (uint32_t)&inode, 0);
+    return inode;
+}
+
 void syscall_putchar(char c, uint32_t color) {
     if (pipeline_capture_mode) {
         // Capture to buffer instead of screen
@@ -274,7 +303,7 @@ int read_line(char *buf, int maxlen) {
             
             // If this is the first word, try to autocomplete command
             if (word_start == 0) {
-                const char *commands[] = {"ls", "cd", "cat", "mkdir", "rm", "cp", "mv", "exec", "ps", "kill", "clear", "find", "grep", "echo", "pwd", "exit", "quit", "clock", "meow", "dog", "bear", "bunny", "fish", "heart", "penguin", "buddha", NULL};
+                const char *commands[] = {"ls", "cd", "cat", "mkdir", "rm", "touch", "cp", "mv", "exec", "ps", "kill", "clear", "find", "grep", "echo", "pwd", "exit", "quit", "clock", "meow", "dog", "bear", "bunny", "fish", "heart", "penguin", "buddha", "slowcat", NULL};
                 const char *match = NULL;
                 int match_count = 0;
                 
@@ -568,9 +597,17 @@ int builtin_ls(char **argv, int argc) {
     struct Ext2DirEntry entries[96];  // Max: 12 blocks × 8 entries/block
     static char name_buf[256];
     
-    int len = strlen_local(cwd);
-    for (int i = 0; i < len && i < 255; i++)
-        name_buf[i] = cwd[i];
+    // Use provided argument as path, otherwise use cwd
+    char target[MAX_PATH_LEN];
+    if (argc >= 2) {
+        make_path(argv[1], target);
+    } else {
+        strcpy_local(target, cwd);
+    }
+
+    int len = strlen_local(target);
+    if (len > 255) len = 255;
+    for (int i = 0; i < len; i++) name_buf[i] = target[i];
     
     struct EXT2DriverRequest req = {
         .name = name_buf,  // Point to buffer!
@@ -584,6 +621,21 @@ int builtin_ls(char **argv, int argc) {
         println("ls: directory too large for buffer");
         return -1;
     } else if (ret != 0) {
+        // If readdir failed, maybe target is a file — try reading it
+        struct EXT2DriverRequest read_check = {
+            .name = name_buf,
+            .name_len = len,
+            .buf = shared_buffer,
+            .buffer_size = 1,
+        };
+        int8_t r2 = syscall_read(&read_check);
+        if (r2 == 0) {
+            // It's a file — print its name
+            syscall_puts(name_buf, len, 0x0F);
+            println("");
+            return 0;
+        }
+
         println("ls: failed to read directory");
         return -1;
     }
@@ -695,6 +747,49 @@ int builtin_mkdir(char **argv, int argc) {
     if (res == 0) return 0;
     else if (res == 1) println("mkdir: directory already exists");
     else println("mkdir: failed to create directory");
+    return -1;
+}
+
+int builtin_touch(char **argv, int argc) {
+    if (argc < 2) {
+        println_color("Usage: touch <path>", 0x0E);
+        return -1;
+    }
+
+    char path[MAX_PATH_LEN];
+    make_path(argv[1], path);
+
+    static char name_buf[256];
+    int len = strlen_local(path);
+    if (len > 255) len = 255;
+    for (int i = 0; i < len; i++) name_buf[i] = path[i];
+
+    struct EXT2DriverRequest req = {
+        .parent_inode = 0, // let kernel resolve path
+        .name = name_buf,
+        .name_len = len,
+        .is_directory = false,
+        .buf = (uint8_t*)0,
+        .buffer_size = 0, // create empty file
+    };
+
+    int8_t res = syscall_writefile(&req);
+    if (res == 0) return 0;
+
+    // If write failed, check if file already exists (readable)
+    struct EXT2DriverRequest check_req = {
+        .name = name_buf,
+        .name_len = len,
+        .buf = shared_buffer,
+        .buffer_size = 1,
+    };
+    int8_t r2 = syscall_read(&check_req);
+    if (r2 == 0) {
+        // File exists (touch should succeed)
+        return 0;
+    }
+
+    println("touch: failed to create file");
     return -1;
 }
 
@@ -1124,17 +1219,82 @@ int builtin_exec(char **argv, int argc) {
         return -1;
     }
 
-    char path[MAX_PATH_LEN];
-    make_path(argv[1], path);
-
-    static char name_buf[256];
-    int len = strlen_local(path);
-    for (int i = 0; i < len && i < 255; i++) name_buf[i] = path[i];
-
+    // Make path absolute using cwd if relative
+    char full_path[256];
+    if (argv[1][0] == '/') {
+        // Already absolute
+        int i;
+        for (i = 0; argv[1][i] != '\0' && i < 255; i++) {
+            full_path[i] = argv[1][i];
+        }
+        full_path[i] = '\0';
+    } else {
+        // Relative path: combine cwd + argv[1]
+        int pos = 0;
+        
+        // Copy cwd
+        for (int i = 0; cwd[i] != '\0' && pos < 254; i++) {
+            full_path[pos++] = cwd[i];
+        }
+        
+        // Add slash if cwd doesn't end with one
+        if (pos > 0 && full_path[pos-1] != '/') {
+            full_path[pos++] = '/';
+        }
+        
+        // Add relative path
+        for (int i = 0; argv[1][i] != '\0' && pos < 255; i++) {
+            full_path[pos++] = argv[1][i];
+        }
+        full_path[pos] = '\0';
+    }
+    
+    // Split path into parent and basename
+    uint32_t parent_inode = 0;
+    static char basename_buffer[256];
+    
+    int last_slash = -1;
+    for (int i = 0; full_path[i] != '\0'; i++) {
+        if (full_path[i] == '/') last_slash = i;
+    }
+    
+    if (last_slash == 0) {
+        // File in root: /shell
+        parent_inode = FS_ROOT_INO;
+        int j = 0;
+        for (int i = 1; full_path[i] != '\0' && j < 255; i++, j++) {
+            basename_buffer[j] = full_path[i];
+        }
+        basename_buffer[j] = '\0';
+    } else {
+        // File in subdirectory: /bin/clock
+        char parent_path[256];
+        for (int i = 0; i < last_slash; i++) {
+            parent_path[i] = full_path[i];
+        }
+        parent_path[last_slash] = '\0';
+        
+        // Resolve parent path to inode
+        parent_inode = syscall_resolve_path_to_inode(parent_path);
+        
+        if (parent_inode == 0) {
+            println("exec: parent directory not found");
+            return -1;
+        }
+        
+        // Extract basename
+        int j = 0;
+        for (int i = last_slash + 1; full_path[i] != '\0' && j < 255; i++, j++) {
+            basename_buffer[j] = full_path[i];
+        }
+        basename_buffer[j] = '\0';
+    }
+    
+    // Create request with parent_inode + name
     struct EXT2DriverRequest req = {
-        .name = name_buf,
-        .name_len = len,
-        .parent_inode = FS_ROOT_INO,
+        .name = basename_buffer,
+        .name_len = strlen_local(basename_buffer),
+        .parent_inode = parent_inode,
         .buffer_size = 0x100000,
         .buf = (uint8_t*)0,
     };
@@ -1145,9 +1305,12 @@ int builtin_exec(char **argv, int argc) {
         return -1;
     }
 
-    // Check if this should run in foreground (interactive programs)
-    bool is_foreground = (strcmp_local(argv[1], "game") == 0 || 
-                          strcmp_local(argv[1], "music-player") == 0);
+    // Default: run programs in foreground (wait). Only specific daemons
+    // like `clock` should run in background by default.
+    bool is_foreground = true;
+    if (strcmp_local(basename_buffer, "clock") == 0) {
+        is_foreground = false;
+    }
 
     if (is_foreground) {
         // Wait for process to exit
@@ -1246,6 +1409,138 @@ int builtin_kill(char **argv, int argc) {
     if (res == 0) println("kill: success");
     else println("kill: failed");
     return (res == 0) ? 0 : -1;
+}
+
+int builtin_export(char **argv, int argc) {
+    // export PATH=/bin:/usr/bin
+    // export PATH+=/home/user/bin  (append)
+    // export PATH-=/bin             (remove)
+    // export PATH                    (show PATH)
+    
+    if (argc < 2) {
+        // Just show current PATH
+        char path_str[1024];
+        syscall_env_get_path_string(path_str, sizeof(path_str));
+        syscall_puts("PATH=", 5, 0x0F);
+        syscall_puts(path_str, strlen_local(path_str), 0x0A);
+        syscall_puts("\n", 1, 0x0F);
+        return 0;
+    }
+    
+    // Parse argument: VAR=value or VAR+=value or VAR-=value
+    char *arg = argv[1];
+    
+    // Find '='
+    char *eq = arg;
+    while (*eq && *eq != '=') eq++;
+    
+    if (*eq != '=') {
+        println_color("export: invalid syntax. Use: export PATH=/dir or PATH+=/dir or PATH-=/dir", 0x0C);
+        return -1;
+    }
+    
+    // Check variable name
+    char varname[32];
+    int varlen = 0;
+    char *p = arg;
+    while (p < eq && varlen < 31) {
+        if (*p == '+' || *p == '-') {
+            varname[varlen] = '\0';
+            break;
+        }
+        varname[varlen++] = *p++;
+    }
+    varname[varlen] = '\0';
+    
+    // Only support PATH for now
+    if (strcmp_local(varname, "PATH") != 0) {
+        println_color("export: only PATH variable is supported", 0x0C);
+        return -1;
+    }
+    
+    // Determine operation
+    char op = '=';  // default: set
+    if (p < eq && (*p == '+' || *p == '-')) {
+        op = *p;
+        p++;
+    }
+    
+    // Get value (after '=')
+    char *value = eq + 1;
+    
+    if (op == '=') {
+        // Set PATH (replace all)
+        // First, get current PATH and remove all entries
+        char path_str[1024];
+        syscall_env_get_path_string(path_str, sizeof(path_str));
+        
+        // Parse current PATH and remove each directory
+        char temp_dir[256];
+        int temp_idx = 0;
+        for (int i = 0; path_str[i]; i++) {
+            if (path_str[i] == ':') {
+                temp_dir[temp_idx] = '\0';
+                if (temp_idx > 0) {
+                    syscall_env_remove_from_path(temp_dir);
+                }
+                temp_idx = 0;
+            } else {
+                if (temp_idx < 255) {
+                    temp_dir[temp_idx++] = path_str[i];
+                }
+            }
+        }
+        // Last directory
+        if (temp_idx > 0) {
+            temp_dir[temp_idx] = '\0';
+            syscall_env_remove_from_path(temp_dir);
+        }
+        
+        // Now add new directories from value
+        temp_idx = 0;
+        for (int i = 0; value[i]; i++) {
+            if (value[i] == ':') {
+                temp_dir[temp_idx] = '\0';
+                if (temp_idx > 0) {
+                    if (!syscall_env_add_to_path(temp_dir)) {
+                        println_color("export: failed to add directory to PATH", 0x0C);
+                    }
+                }
+                temp_idx = 0;
+            } else {
+                if (temp_idx < 255) {
+                    temp_dir[temp_idx++] = value[i];
+                }
+            }
+        }
+        // Last directory
+        if (temp_idx > 0) {
+            temp_dir[temp_idx] = '\0';
+            if (!syscall_env_add_to_path(temp_dir)) {
+                println_color("export: failed to add directory to PATH", 0x0C);
+            }
+        }
+        
+        println_color("PATH updated", 0x0A);
+    } else if (op == '+') {
+        // Append to PATH
+        if (syscall_env_add_to_path(value)) {
+            println_color("Directory added to PATH", 0x0A);
+        } else {
+            println_color("export: failed to add directory (already exists or PATH full)", 0x0C);
+            return -1;
+        }
+    } else if (op == '-') {
+        // Remove from PATH
+        if (syscall_env_remove_from_path(value)) {
+            println_color("Directory removed from PATH", 0x0A);
+        } else {
+            println_color("export: directory not found in PATH", 0x0C);
+            return -1;
+        }
+    }
+    
+    return 0;
 }
 
 // Execute a shell script (.sh file)
@@ -1384,6 +1679,7 @@ int run_command(char **argv, int argc) {
     if (strcmp_local(argv[0], "cat") == 0) return builtin_cat(argv, argc);
     if (strcmp_local(argv[0], "mkdir") == 0) return builtin_mkdir(argv, argc);
     if (strcmp_local(argv[0], "rm") == 0) return builtin_rm(argv, argc);
+    if (strcmp_local(argv[0], "touch") == 0) return builtin_touch(argv, argc);
     if (strcmp_local(argv[0], "exit") == 0) return builtin_exit(argv, argc);
     if (strcmp_local(argv[0], "quit") == 0) return builtin_exit(argv, argc);
     if (strcmp_local(argv[0], "exec") == 0) return builtin_exec(argv, argc);
@@ -1407,11 +1703,12 @@ int run_command(char **argv, int argc) {
         // Play Bad Apple ASCII video via syscall
         // Syscall 20: switch to text mode, play video, restore graphics mode
         syscall_puts("Playing Bad Apple...\n", 21, 0x0F);
-        syscall(20, 0, 0, 0);
+        syscall(25, 0, 0, 0);
         syscall_puts("Bad Apple finished!\n", 20, 0x0A);
         return 0;
     }
     
+    if (strcmp_local(argv[0], "export") == 0) return builtin_export(argv, argc);    
     if (strcmp_local(argv[0], "meow") == 0) {
         // Print cute cat ASCII art in pink
         syscall_puts("  /\\_/\\  \n", 10, 0x0D);
@@ -1499,6 +1796,86 @@ int run_command(char **argv, int argc) {
         syscall_puts_slow("       ===========`-.`___`-.__ \\ \\___  /__.-'_.'_.-'================\n", 70, 0x0E);
         syscall_puts_slow("                                                                      \n", 72, 0x00);
         return 0;
+    }
+
+    if (strcmp_local(argv[0], "slowcat") == 0) {
+        // Slow-cat: read file and print with small delays (like `cat` but slow)
+        if (argc < 2) {
+            println_color("Usage: slowcat <file>", 0x0E);
+            return -1;
+        }
+
+        char path[MAX_PATH_LEN];
+        make_path(argv[1], path);
+
+        static char name_buf[256];
+        int len = strlen_local(path);
+        if (len > 255) len = 255;
+        for (int i = 0; i < len; i++) name_buf[i] = path[i];
+
+        struct EXT2DriverRequest req = {
+            .name = name_buf,
+            .name_len = len,
+            .buf = shared_buffer,
+            .buffer_size = sizeof(shared_buffer),
+        };
+
+        int8_t res = syscall_read(&req);
+        if (res == 0) {
+            // Print the buffer slowly, character-by-character, with a busy-wait delay
+            // Default delay is large to make slowcat visibly slow; user can override with argv[2]
+            long delay_iters = 10000000; // slower default
+            if (argc >= 3) {
+                // parse numeric override (simple positive integer parser)
+                long val = 0;
+                const char *p = argv[2];
+                if (p && p[0] != '\0') {
+                    while (*p >= '0' && *p <= '9') {
+                        val = val * 10 + (*p - '0');
+                        p++;
+                    }
+                    if (val > 0) delay_iters = val;
+                }
+            }
+
+            int print_len = 0;
+            while (print_len < (int)req.buffer_size && shared_buffer[print_len] != 0) print_len++;
+            if (print_len == 0) return 0;
+
+            for (int i = 0; i < print_len; i++) {
+                syscall_putchar(shared_buffer[i], 0x0F);
+                for (volatile long j = 0; j < delay_iters; j++) { }
+            }
+            syscall_putchar('\n', 0x0F);
+            return 0;
+        } else if (res == 3) {
+            println("slowcat: file not found");
+            return -1;
+        } else if (res == 1) {
+            println("slowcat: target is a directory");
+            return -1;
+        } else {
+            println("slowcat: cannot read file");
+            return -1;
+        }
+    }
+
+    // If not a builtin or special command, try to find in PATH
+    char full_path[512];
+    if (syscall_env_find_in_path(argv[0], full_path)) {
+        // Found in PATH! Execute it
+        char *exec_argv[3];
+        exec_argv[0] = "exec";
+        exec_argv[1] = full_path;
+        exec_argv[2] = NULL;
+        
+        // Pass additional arguments if any
+        if (argc > 1) {
+            // For now, just exec the program (arguments not yet supported in exec)
+            // In a full implementation, you'd pass argv[1..argc-1] to the program
+        }
+        
+        return builtin_exec(exec_argv, 2);
     }
 
     println("Unknown command");

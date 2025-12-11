@@ -14,6 +14,7 @@
 #include "header/filesystem/ext2.h"
 #include "header/memory/paging.h"
 #include "header/process/process.h"
+#include "header/process/environment.h"
 
 extern void load_gdt(struct GDTR *);
 
@@ -102,7 +103,10 @@ void kernel_setup(void)
     gdt_install_tss();
     set_tss_register();
     
-    // 7) Write shell into memory - create init process (Process 0)
+    // 7) Initialize environment variables
+    env_init();
+    
+    // 8) Write shell into memory - create init process (Process 0)
     // fb_puts(&fb_cursor_row, &fb_cursor_col, "[process] creating init process (shell)...\n", 0x0E);
     
     struct EXT2DriverRequest request = {

@@ -6,6 +6,36 @@
 #include "header/cpu/portio.h"
 #include "header/graphics/graphics.h"
 
+// Map simple 4-bit VGA color values (0-15) to graphics palette indices.
+// For now use identity mapping for 0-15; this can be tuned to a nicer palette later.
+static inline uint8_t vga_to_graphics_color(uint8_t vga)
+{
+    // Map 4-bit VGA colors (0-15) to palette indices chosen to preserve
+    // the general hue while making bright variants pop. This table is
+    // deliberately easy to tweak if you want different palette indices.
+    // Brighter palette mapping to make colors pop in graphics mode.
+    static const uint8_t map[16] = {
+        /* 0  black   */ 0,
+        /* 1  blue    */ 21,
+        /* 2  green   */ 46,
+        /* 3  cyan    */ 75,
+        /* 4  red     */ 201,
+        /* 5  magenta */ 214,
+        /* 6  brown   */ 244, // map brown -> yellowish bright
+        /* 7  light   */ 250,
+        /* 8  dark    */ 200,
+        /* 9  bright blue  */ 24,
+        /*10  bright green */ 82,
+        /*11  bright cyan  */ 100,
+        /*12  bright red   */ 230,
+        /*13  bright mag   */ 238,
+        /*14  yellowish    */ 244,
+        /*15  white/bright */ 255
+    };
+
+    return map[vga & 0x0F];
+}
+
 #define VGA_ADDR ((volatile uint16_t *)0xC00B8000)
 #define VGA_COLS 80
 #define VGA_ROWS 25
@@ -237,8 +267,12 @@ void framebuffer_set_cursor(uint8_t r, uint8_t c) {
 
 void framebuffer_write(uint8_t row, uint8_t col, char c, uint8_t fg, uint8_t bg) {
     if (graphics_mode_active) {
-        (void)fg; (void)bg;
-        graphics_write_char_default(col, row, c);
+        // Draw background block first, then draw character in foreground color.
+        uint8_t fg_idx = vga_to_graphics_color(fg & 0x0F);
+        uint8_t bg_idx = vga_to_graphics_color(bg & 0x0F);
+
+        graphics_set_block(col, row, bg_idx);
+        graphics_write_char(col, row, c, fg_idx);
         return;
     }
     

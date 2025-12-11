@@ -41,10 +41,11 @@ OBJS := \
 	$(BIN)/memory/paging.o \
 	$(BIN)/stdlib/string.o \
 	$(BIN)/process/process.o \
-	$(BIN)/process/scheduler.o
+	$(BIN)/process/scheduler.o \
+	$(BIN)/process/environment.o
 
 # ==== PHONY
-.PHONY: build just-build run iso clean dirs disk inserter user-shell insert-shell
+.PHONY: build just-build run iso clean dirs disk inserter user-shell user-clock user-snake user-speaker-test user-music-player user-hello user-test insert-shell insert-clock insert-snake insert-speaker-test insert-music-player insert-hello insert-test insert-garamnmadu ulang telanjang hantam testrun
 
 # VSCode biasanya panggil "build". Ini akan build & RUN qemu.
 build: run
@@ -151,6 +152,25 @@ user-clock:
 	@size --target=binary bin/clock
 	@rm -f *.o
 
+# ==== User Snake Game Program ====
+user-snake: | dirs
+	@echo "Building snake..."
+	@$(AS) $(AFLAGS) src/user-program/crt0.s -o crt0.o
+	@$(CC) -m32 -ffreestanding -nostdlib -fno-pie -Iheader -Isrc -c src/user-program/snake.c -o snake.o
+	@$(CC) -m32 -ffreestanding -nostdlib -fno-pie -Iheader -Isrc -c src/user-program/command-shell.c -o command-shell.o
+	@$(CC) -m32 -ffreestanding -nostdlib -fno-pie -Iheader -Isrc -c src/stdlib/string.c -o string.o
+
+	@$(LD) -T src/user-program/user-linker.ld -m elf_i386 --oformat=binary \
+		crt0.o snake.o command-shell.o string.o -o bin/snake
+	@echo "✔ Linked -> bin/snake (flat binary user program)"
+
+	@$(LD) -T src/user-program/user-linker.ld -m elf_i386 --oformat=elf32-i386 \
+		crt0.o snake.o command-shell.o string.o -o bin/snake_elf
+	@echo "✔ Linked -> bin/snake_elf (ELF32 debug version)"
+
+	@size --target=binary bin/snake
+	@rm -f *.o
+
 # ==== User Speaker Test Program ====
 user-speaker-test: | dirs
 	@echo "Building speaker-test..."
@@ -189,29 +209,78 @@ user-music-player: | dirs
 	@size --target=binary bin/music-player
 	@rm -f *.o
 
-# ==== Insert music-player ke dalam filesystem (EXT2)
-insert-music-player: inserter user-music-player disk
-	@echo "Inserting music-player into root directory..."
-	@cd bin && ./inserter music-player 2 disk.img
-	@echo "✔ Done writing image: bin/disk.img"
+# ==== Build hello program ====
+user-hello:
+	@$(AS) $(AFLAGS) src/user-program/crt0.s -o crt0.o
+	@$(CC) -m32 -ffreestanding -nostdlib -fno-pie -Iheader -Isrc -c src/user-program/hello.c -o hello.o
+	@$(CC) -m32 -ffreestanding -nostdlib -fno-pie -Iheader -Isrc -c src/user-program/command-shell.c -o command-shell.o
+	@$(CC) -m32 -ffreestanding -nostdlib -fno-pie -Iheader -Isrc -c src/stdlib/string.c -o string.o
 
-# ==== Insert speaker-test ke dalam filesystem (EXT2)
-insert-speaker-test: inserter user-speaker-test disk
-	@echo "Inserting speaker-test into root directory..."
-	@cd bin && ./inserter speaker-test 2 disk.img
-	@echo "✔ Done writing image: bin/disk.img"
+	@$(LD) -T src/user-program/user-linker.ld -m elf_i386 --oformat=binary \
+		crt0.o hello.o command-shell.o string.o -o bin/hello
+	@echo "✔ Linked -> bin/hello (flat binary user program)"
 
+	@size --target=binary bin/hello
+	@rm -f *.o
 
-# ==== Insert shell ke dalam filesystem (EXT2)
+# ==== Build test program ====
+user-test:
+	@$(AS) $(AFLAGS) src/user-program/crt0.s -o crt0.o
+	@$(CC) -m32 -ffreestanding -nostdlib -fno-pie -Iheader -Isrc -c src/user-program/test.c -o test.o
+	@$(CC) -m32 -ffreestanding -nostdlib -fno-pie -Iheader -Isrc -c src/user-program/command-shell.c -o command-shell.o
+	@$(CC) -m32 -ffreestanding -nostdlib -fno-pie -Iheader -Isrc -c src/stdlib/string.c -o string.o
+
+	@$(LD) -T src/user-program/user-linker.ld -m elf_i386 --oformat=binary \
+		crt0.o test.o command-shell.o string.o -o bin/test
+	@echo "✔ Linked -> bin/test (flat binary user program)"
+
+	@size --target=binary bin/test
+	@rm -f *.o
+
+# ==== Insert programs to /bin (organized and clean)
 insert-shell: inserter user-shell disk
 	@echo "Inserting shell into root directory..."
-	@cd bin && ./inserter shell 2 disk.img
-	@echo "✔ Done writing image: bin/disk.img"
+	@./bin/inserter bin/shell shell bin/disk.img
+	@echo "✔ Done"
 
 insert-clock: inserter user-clock disk
-	@echo "Inserting clock into root directory..."
-	@cd bin && ./inserter clock 2 disk.img
-	@echo "✔ Done writing image: bin/disk.img"
+	@echo "Inserting clock into /bin directory..."
+	@./bin/inserter bin/clock /bin/clock bin/disk.img
+	@echo "✔ Done"
+
+insert-snake: inserter user-snake disk
+	@echo "Inserting snake into /bin directory..."
+	@./bin/inserter bin/snake /bin/snake bin/disk.img
+	@echo "✔ Done"
+
+insert-music-player: inserter user-music-player disk
+	@echo "Inserting music-player into /bin directory..."
+	@./bin/inserter bin/music-player /bin/music-player bin/disk.img
+	@echo "✔ Done"
+
+insert-speaker-test: inserter user-speaker-test disk
+	@echo "Inserting speaker-test into /bin/speaker-test..."
+	@./bin/inserter bin/speaker-test /bin/speaker-test bin/disk.img
+	@echo "✔ Done"
+
+insert-hello: inserter user-hello disk
+	@echo "Inserting hello into /bin/hello..."
+	@./bin/inserter bin/hello /bin/hello bin/disk.img
+	@echo "✔ Done"
+
+insert-garamnmadu: inserter disk
+	@echo "Inserting garamnmadu.txt into root /garamnmadu.txt..."
+	@./bin/inserter garamnmadu.txt /garamnmadu.txt bin/disk.img
+	@echo "✔ Done"
+
+insert-test: inserter user-test disk
+	@echo "Inserting test into /bin/test..."
+	@./bin/inserter bin/test /bin/test bin/disk.img
+	@echo "✔ Done"
+
+# Insert all programs to /bin
+insert-all: insert-shell insert-snake insert-clock insert-music-player insert-hello insert-garamnmadu
+	@echo "✔ All programs inserted to /bin"
 
 # ==== Disk image (otomatis dibuat jika belum ada)
 disk: $(DISK_IMG)
@@ -227,11 +296,16 @@ clean:
 	rm -rf $(BIN)/*
 	@echo "Clean"
 
-# bikin ulang all the way
-ulang: clean disk user-shell user-clock user-music-player insert-shell insert-music-player insert-clock run
+# Clean and recreate disk
+clean-disk:
+	rm -f $(DISK_IMG)
+	@echo "Disk image removed"
 
-telanjang: clean disk user-shell insert-shell run
+# bikin ulang all the way with fresh disk
+ulang: clean clean-disk user-shell user-clock user-snake user-music-player user-hello disk insert-all run
 
-# compile semua tpi disknya sama
-hantam: disk user-shell user-clock insert-shell insert-clock run
+# Minimal: just shell and snake with fresh disk  
+telanjang: clean clean-disk user-shell user-snake disk insert-shell insert-snake run
 
+# compile semua tpi disknya sama 
+hantam: user-shell user-clock user-snake disk insert-shell insert-clock insert-snake run
