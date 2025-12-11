@@ -317,13 +317,13 @@ int read_line(char *buf, int maxlen) {
                             }
                         }
                         if (matches) {
-                            syscall_puts(commands[j], strlen_local(commands[j]), 0x0B);
+                            syscall_puts(commands[j], strlen_local(commands[j]), 0xF);
                             syscall_puts("  ", 2, 0xF);
                         }
                     }
                     syscall_putchar('\n', 0xF);
                     // Re-print prompt and partial input
-                    syscall_puts(cwd, strlen_local(cwd), 0x0A);
+                    syscall_puts(cwd, strlen_local(cwd), 0xF);
                     syscall_puts(" $ ", 3, 0x0F);
                     for (int j = 0; j < i; j++) {
                         syscall_putchar(buf[j], 0xF);
@@ -416,14 +416,14 @@ int read_line(char *buf, int maxlen) {
                             
                             if (matches) {
                                 // Color: directories in blue, files in white
-                                uint8_t color = (entries[j].file_type == 2) ? 0x09 : 0x0F;
+                                uint8_t color = (entries[j].file_type == 2) ? 0xF : 0x0F;
                                 syscall_puts(entries[j].name, entries[j].name_len, color);
                                 syscall_puts("  ", 2, 0xF);
                             }
                         }
                         syscall_putchar('\n', 0xF);
                         // Re-print prompt and partial input
-                        syscall_puts(cwd, strlen_local(cwd), 0x0A);
+                        syscall_puts(cwd, strlen_local(cwd), 0xF);
                         syscall_puts(" $ ", 3, 0xF);
                         for (int j = 0; j < i; j++) {
                             syscall_putchar(buf[j], 0xF);
@@ -590,9 +590,9 @@ int builtin_ls(char **argv, int argc) {
 
     for (int i = 0; i < 96; i++) {
         if (entries[i].inode != 0) {
-            // Directory: black text on blue background, File: blue text on black background
-            uint8_t fg = (entries[i].file_type == 2) ? 0x00 : 0x09;
-            uint8_t bg = (entries[i].file_type == 2) ? 0x09 : 0x00;
+            // Directory and File: white text on black background
+            uint8_t fg = 0xF;
+            uint8_t bg = 0x0;
             
             for (int j = 0; j < entries[i].name_len; j++) {
                 name_buf[j] = entries[i].name[j];
@@ -609,7 +609,7 @@ int builtin_ls(char **argv, int argc) {
 
 int builtin_cd(char **argv, int argc) {
     if (argc < 2) {
-        println_color("Usage: cd <dir>", 0x0E);
+        println_color("Usage: cd <dir>", 0xF);
         return -1;
     }
 
@@ -669,7 +669,7 @@ int builtin_pwd(char **argv, int argc) {
 
 int builtin_mkdir(char **argv, int argc) {
     if (argc < 2) {
-        println_color("Usage: mkdir <name>", 0x0E);
+        println_color("Usage: mkdir <name>", 0xF);
         return -1;
     }
 
@@ -701,7 +701,7 @@ int builtin_mkdir(char **argv, int argc) {
 
 int builtin_cat(char **argv, int argc) {
     if (argc < 2) {
-        println_color("Usage: cat <file>", 0x0E);
+        println_color("Usage: cat <file>", 0xF);
         return -1;
     }
 
@@ -736,7 +736,7 @@ int builtin_cat(char **argv, int argc) {
 
 int builtin_rm(char **argv, int argc) {
     if (argc < 2) {
-        println_color("Usage: rm <name>", 0x0E);
+        println_color("Usage: rm <name>", 0xF);
         return -1;
     }
 
@@ -774,7 +774,7 @@ int builtin_echo(char **argv, int argc) {
 
 int builtin_cp(char **argv, int argc) {
     if (argc < 3) {
-        println_color("Usage: cp <source> <dest>", 0x0E);
+        println_color("Usage: cp <source> <dest>", 0xF);
         return -1;
     }
 
@@ -827,7 +827,7 @@ int builtin_cp(char **argv, int argc) {
 
 int builtin_mv(char **argv, int argc) {
     if (argc < 3) {
-        println_color("Usage: mv <source> <dest>", 0x0E);
+        println_color("Usage: mv <source> <dest>", 0xF);
         return -1;
     }
 
@@ -1023,7 +1023,7 @@ int builtin_exit(char **argv, int argc) {
 
 int builtin_grep(char **argv, int argc) {
     if (argc < 2) {
-        println_color("Usage: grep <pattern> [file]", 0x0E);
+        println_color("Usage: grep <pattern> [file]", 0xF);
         return -1;
     }
 
@@ -1120,7 +1120,7 @@ int builtin_grep(char **argv, int argc) {
 
 int builtin_exec(char **argv, int argc) {
     if (argc < 2) {
-        println_color("Usage: exec <path>", 0x0E);
+        println_color("Usage: exec <path>", 0xF);
         return -1;
     }
 
@@ -1229,7 +1229,7 @@ int builtin_ps(char **argv, int argc) {
 
 int builtin_kill(char **argv, int argc) {
     if (argc < 2) {
-        println_color("Usage: kill <pid>", 0x0E);
+        println_color("Usage: kill <pid>", 0xF);
         return -1;
     }
 
@@ -1252,7 +1252,7 @@ int builtin_kill(char **argv, int argc) {
 
 int builtin_touch(char **argv, int argc) {
     if (argc < 2) {
-        println_color("Usage: touch <path>", 0x0E);
+        println_color("Usage: touch <path>", 0xF);
         return -1;
     }
 
@@ -1313,9 +1313,9 @@ int builtin_exec_script(char **argv, int argc) {
     
     int8_t ret = syscall_read(&req);
     if (ret != 0) {
-        syscall_puts("exec_script: cannot read file '", 31, 0x0C);
-        syscall_puts(argv[0], strlen_local(argv[0]), 0x0C);
-        syscall_puts("'\n", 2, 0x0C);
+        syscall_puts("exec_script: cannot read file '", 31, 0xF);
+        syscall_puts(argv[0], strlen_local(argv[0]), 0xF);
+        syscall_puts("'\n", 2, 0xF);
         return -1;
     }
     
@@ -1452,7 +1452,7 @@ int run_command(char **argv, int argc) {
      if (strcmp_local(argv[0], "slowcat") == 0) {
         // Slow-cat: read file and print with small delays (like `cat` but slow)
         if (argc < 2) {
-            println_color("Usage: slowcat <file>", 0x0E);
+            println_color("Usage: slowcat <file>", 0xF);
             return -1;
         }
 
@@ -1516,34 +1516,34 @@ int run_command(char **argv, int argc) {
         // Syscall 20: switch to text mode, play video, restore graphics mode
         syscall_puts("Playing Bad Apple...\n", 21, 0x0F);
         syscall(20, 0, 0, 0);
-        syscall_puts("Bad Apple finished!\n", 20, 0x0A);
+        syscall_puts("Bad Apple finished!\n", 20, 0xF);
         return 0;
     }
     
     if (strcmp_local(argv[0], "meow") == 0) {
         // Print cute cat ASCII art in pink
-        syscall_puts("  /\\_/\\  \n", 10, 0x0D);
-        syscall_puts(" ( o.o ) \n", 10, 0x0D);
-        syscall_puts("  > ^ <  \n", 10, 0x0D);
+        syscall_puts("  /\\_/\\  \n", 10, 0xF);
+        syscall_puts(" ( o.o ) \n", 10, 0xF);
+        syscall_puts("  > ^ <  \n", 10, 0xF);
         return 0;
     }
     
     if (strcmp_local(argv[0], "dog") == 0) {
         // Print cute dog ASCII art in yellow
-        syscall_puts("  / \\__\n", 10, 0x0E);
-        syscall_puts(" (    @\\___\n", 14, 0x0E);
-        syscall_puts(" /         O\n", 14, 0x0E);
-        syscall_puts("/   (_____/\n", 13, 0x0E);
-        syscall_puts("/_____/   U\n", 13, 0x0E);
+        syscall_puts("  / \\__\n", 10, 0xF);
+        syscall_puts(" (    @\\___\n", 14, 0xF);
+        syscall_puts(" /         O\n", 14, 0xF);
+        syscall_puts("/   (_____/\n", 13, 0xF);
+        syscall_puts("/_____/   U\n", 13, 0xF);
         return 0;
     }
     
     if (strcmp_local(argv[0], "bear") == 0) {
         // Print cute bear ASCII art in brown/yellow
-        syscall_puts("    (c\\ __ /d)\n", 16, 0x06);
-        syscall_puts("    \\( o_o)/\n", 14, 0x06);
-        syscall_puts("    /(   )\\\n", 13, 0x06);
-        syscall_puts("      w w\n", 11, 0x06);
+        syscall_puts("    (c\\ __ /d)\n", 16, 0xF);
+        syscall_puts("    \\( o_o)/\n", 14, 0xF);
+        syscall_puts("    /(   )\\\n", 13, 0xF);
+        syscall_puts("      w w\n", 11, 0xF);
         return 0;
     }
     
@@ -1557,17 +1557,17 @@ int run_command(char **argv, int argc) {
     
     if (strcmp_local(argv[0], "fish") == 0) {
         // Print cute fish ASCII art in cyan
-        syscall_puts("  ><(((*>\n", 11, 0x0B);
+        syscall_puts("  ><(((*>\n", 11, 0xF);
         return 0;
     }
     
     if (strcmp_local(argv[0], "heart") == 0) {
         // Print heart ASCII art in red
-        syscall_puts("   _   _\n", 10, 0x0C);
-        syscall_puts(" / \\_/ \\\n", 10, 0x0C);
-        syscall_puts(" \\     /\n", 10, 0x0C);
-        syscall_puts("  \\   /\n", 9, 0x0C);
-        syscall_puts("   \\_/\n", 8, 0x0C);
+        syscall_puts("   _   _\n", 10, 0xF);
+        syscall_puts(" / \\_/ \\\n", 10, 0xF);
+        syscall_puts(" \\     /\n", 10, 0xF);
+        syscall_puts("  \\   /\n", 9, 0xF);
+        syscall_puts("   \\_/\n", 8, 0xF);
         return 0;
     }
     
@@ -1584,28 +1584,28 @@ int run_command(char **argv, int argc) {
     if (strcmp_local(argv[0], "buddha") == 0) {
         // Print Buddha ASCII art in yellow/gold with scrolling effect
         syscall_clear_screen();
-        syscall_puts_slow("\n", 1, 0x0E);
-        syscall_puts_slow("\n", 1, 0x0E);
-        syscall_puts_slow("\n", 1, 0x0E);
-        syscall_puts_slow("                                      _\n", 40, 0x0E);
-        syscall_puts_slow("                                   _ooOoo_\n", 43, 0x0E);
-        syscall_puts_slow("                                  o8888888o\n", 44, 0x0E);
-        syscall_puts_slow("                                  88\" . \"88\n", 44, 0x0E);
-        syscall_puts_slow("                                  (| -_- |)\n", 44, 0x0E);
-        syscall_puts_slow("                                  O\\  =  /O\n", 44, 0x0E);
-        syscall_puts_slow("                               ____/`---'\\____\n", 49, 0x0E);
-        syscall_puts_slow("                           .'  \\\\|     |//  `.\n", 49, 0x0E);
-        syscall_puts_slow("                          /  \\\\|||  :  |||//  \\\n", 50, 0x0E);
-        syscall_puts_slow("                         /  _||||| -:- |||||_  \\\n", 51, 0x0E);
-        syscall_puts_slow("                         |   | \\\\\\  -  /'| |   |\n", 51, 0x0E);
-        syscall_puts_slow("                         | \\_|  `\\`---'//  |_/ |\n", 51, 0x0E);
-        syscall_puts_slow("                         \\  .-\\__ `-. -'__/-.  /\n", 51, 0x0E);
-        syscall_puts_slow("                       ___`. .'  /--.--\\  `. .'___\n", 55, 0x0E);
-        syscall_puts_slow("                  .\"\" '<  `.___\\_<|>_/___.' _> \\\"\".\n", 56, 0x0E);
-        syscall_puts_slow("                 | | :  `- \\`. ;`. _/; .'/ /  .' ; |\n", 57, 0x0E);
-        syscall_puts_slow("                 \\  \\ `-.   \\_\\_`. _.'_/_/  -' _.' /\n", 57, 0x0E);
-        syscall_puts_slow("       ===========`-.`___`-.__ \\ \\___  /__.-'_.'_.-'================\n", 70, 0x0E);
-        syscall_puts_slow("                                                                      \n", 72, 0x00);
+        syscall_puts_slow("\n", 1, 0xF);
+        syscall_puts_slow("\n", 1, 0xF);
+        syscall_puts_slow("\n", 1, 0xF);
+        syscall_puts_slow("                                      _\n", 40, 0xF);
+        syscall_puts_slow("                                   _ooOoo_\n", 43, 0xF);
+        syscall_puts_slow("                                  o8888888o\n", 44, 0xF);
+        syscall_puts_slow("                                  88\" . \"88\n", 44, 0xF);
+        syscall_puts_slow("                                  (| -_- |)\n", 44, 0xF);
+        syscall_puts_slow("                                  O\\  =  /O\n", 44, 0xF);
+        syscall_puts_slow("                               ____/`---'\\____\n", 49, 0xF);
+        syscall_puts_slow("                           .'  \\\\|     |//  `.\n", 49, 0xF);
+        syscall_puts_slow("                          /  \\\\|||  :  |||//  \\\n", 50, 0xF);
+        syscall_puts_slow("                         /  _||||| -:- |||||_  \\\n", 51, 0xF);
+        syscall_puts_slow("                         |   | \\\\\\  -  /'| |   |\n", 51, 0xF);
+        syscall_puts_slow("                         | \\_|  `\\`---'//  |_/ |\n", 51, 0xF);
+        syscall_puts_slow("                         \\  .-\\__ `-. -'__/-.  /\n", 51, 0xF);
+        syscall_puts_slow("                       ___`. .'  /--.--\\  `. .'___\n", 55, 0xF);
+        syscall_puts_slow("                  .\"\" '<  `.___\\_<|>_/___.' _> \\\"\".\n", 56, 0xF);
+        syscall_puts_slow("                 | | :  `- \\`. ;`. _/; .'/ /  .' ; |\n", 57, 0xF);
+        syscall_puts_slow("                 \\  \\ `-.   \\_\\_`. _.'_/_/  -' _.' /\n", 57, 0xF);
+        syscall_puts_slow("       ===========`-.`___`-.__ \\ \\___  /__.-'_.'_.-'================\n", 70, 0xF);
+        syscall_puts_slow("                                                                      \n", 72, 0xF);
         return 0;
     }
 
