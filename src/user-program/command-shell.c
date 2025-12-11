@@ -706,15 +706,19 @@ int builtin_cat(char **argv, int argc) {
     }
 
     char path[MAX_PATH_LEN];
+    for (int i = 0; i < MAX_PATH_LEN; i++) path[i] = 0;
     make_path(argv[1], path);
 
     static char name_buf[256];
+    for (int i = 0; i < 256; i++) name_buf[i] = 0;
+    
     int len = strlen_local(path);
     for (int i = 0; i < len && i < 255; i++)
         name_buf[i] = path[i];
 
     struct EXT2DriverRequest req = {
-        .name = name_buf,  // Point to buffer!
+        .parent_inode = 0,
+        .name = name_buf,
         .name_len = len,
         .buf = shared_buffer,
         .buffer_size = sizeof(shared_buffer),
@@ -780,6 +784,13 @@ int builtin_cp(char **argv, int argc) {
 
     char src_path[MAX_PATH_LEN];
     char dst_path[MAX_PATH_LEN];
+    
+    // Zero out paths first
+    for (int i = 0; i < MAX_PATH_LEN; i++) {
+        src_path[i] = 0;
+        dst_path[i] = 0;
+    }
+    
     make_path(argv[1], src_path);
     make_path(argv[2], dst_path);
 
@@ -798,10 +809,11 @@ int builtin_cp(char **argv, int argc) {
 
     // Check if destination is a directory
     static char check_name_buf[256];
+    for (int i = 0; i < 256; i++) check_name_buf[i] = 0;
+    
     int dst_len = strlen_local(dst_path);
     for (int i = 0; i < dst_len && i < 255; i++)
         check_name_buf[i] = dst_path[i];
-    check_name_buf[dst_len] = '\0';
 
     struct Ext2DirEntry check_entries[8];
     struct EXT2DriverRequest check_req = {
@@ -825,12 +837,15 @@ int builtin_cp(char **argv, int argc) {
 
     // Allocate name buffer for source
     static char src_name_buf[256];
+    for (int i = 0; i < 256; i++) src_name_buf[i] = 0;
+    
     int src_len = strlen_local(src_path);
     for (int i = 0; i < src_len && i < 255; i++)
         src_name_buf[i] = src_path[i];
 
     struct EXT2DriverRequest read_req = {
-        .name = src_name_buf,  // Point to buffer!
+        .parent_inode = 0,
+        .name = src_name_buf,
         .name_len = src_len,
         .buf = shared_buffer,
         .buffer_size = sizeof(shared_buffer),
@@ -844,12 +859,15 @@ int builtin_cp(char **argv, int argc) {
 
     // Allocate name buffer for destination
     static char dst_name_buf[256];
+    for (int i = 0; i < 256; i++) dst_name_buf[i] = 0;
+    
     dst_len = strlen_local(dst_path);
     for (int i = 0; i < dst_len && i < 255; i++)
         dst_name_buf[i] = dst_path[i];
 
     struct EXT2DriverRequest write_req = {
-        .name = dst_name_buf,  // Point to buffer!
+        .parent_inode = 0,
+        .name = dst_name_buf,
         .name_len = dst_len,
         .is_directory = false,
         .buf = shared_buffer,
@@ -874,6 +892,13 @@ int builtin_mv(char **argv, int argc) {
     // Strategy: copy then delete
     char src_path[MAX_PATH_LEN];
     char dst_path[MAX_PATH_LEN];
+    
+    // Zero out paths first
+    for (int i = 0; i < MAX_PATH_LEN; i++) {
+        src_path[i] = 0;
+        dst_path[i] = 0;
+    }
+    
     make_path(argv[1], src_path);
     make_path(argv[2], dst_path);
 
@@ -892,10 +917,11 @@ int builtin_mv(char **argv, int argc) {
 
     // Check if destination is a directory by trying to read it as dir
     static char check_name_buf[256];
+    for (int i = 0; i < 256; i++) check_name_buf[i] = 0;
+    
     int dst_len = strlen_local(dst_path);
     for (int i = 0; i < dst_len && i < 255; i++)
         check_name_buf[i] = dst_path[i];
-    check_name_buf[dst_len] = '\0';
 
     struct Ext2DirEntry check_entries[8];
     struct EXT2DriverRequest check_req = {
@@ -919,11 +945,14 @@ int builtin_mv(char **argv, int argc) {
 
     // Read source file
     static char src_name_buf[256];
+    for (int i = 0; i < 256; i++) src_name_buf[i] = 0;
+    
     int src_len = strlen_local(src_path);
     for (int i = 0; i < src_len && i < 255; i++)
         src_name_buf[i] = src_path[i];
 
     struct EXT2DriverRequest read_req = {
+        .parent_inode = 0,
         .name = src_name_buf,
         .name_len = src_len,
         .buf = shared_buffer,
@@ -938,11 +967,14 @@ int builtin_mv(char **argv, int argc) {
 
     // Write to destination
     static char dst_name_buf[256];
+    for (int i = 0; i < 256; i++) dst_name_buf[i] = 0;
+    
     dst_len = strlen_local(dst_path);
     for (int i = 0; i < dst_len && i < 255; i++)
         dst_name_buf[i] = dst_path[i];
 
     struct EXT2DriverRequest write_req = {
+        .parent_inode = 0,
         .name = dst_name_buf,
         .name_len = dst_len,
         .is_directory = false,

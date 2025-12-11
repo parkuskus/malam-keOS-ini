@@ -292,6 +292,9 @@ static void syscall(struct InterruptFrame *frame) {
             struct EXT2DriverRequest kernel_req;
             char kernel_name_buf[256];  // No static!
             
+            // Zero out buffer first
+            for (int i = 0; i < 256; i++) kernel_name_buf[i] = 0;
+            
             // Copy fields
             kernel_req.parent_inode = user_req->parent_inode;
             kernel_req.is_directory = user_req->is_directory;
@@ -304,16 +307,35 @@ static void syscall(struct InterruptFrame *frame) {
             for (uint32_t i = 0; i < kernel_req.name_len && i < 255; i++) {
                 kernel_name_buf[i] = user_name[i];
             }
+            kernel_name_buf[kernel_req.name_len] = '\0';
             kernel_req.name = kernel_name_buf;
             
-            // Parse path if starts with /
+            // Parse path if starts with / - use resolve_parent_and_basename for nested paths
             if (kernel_req.name_len > 0 && kernel_name_buf[0] == '/') {
-                kernel_req.parent_inode = 2;
-                int new_len = 0;
-                for (int i = 1; i < kernel_req.name_len; i++) {
-                    kernel_name_buf[new_len++] = kernel_name_buf[i];
+                uint32_t parent_ino;
+                char basename_buf[64];
+                for (int i = 0; i < 64; i++) basename_buf[i] = 0;
+                
+                if (resolve_parent_and_basename(kernel_name_buf, &parent_ino, basename_buf)) {
+                    kernel_req.parent_inode = parent_ino;
+                    // Copy basename to kernel_name_buf
+                    int blen = 0;
+                    while (basename_buf[blen] && blen < 255) {
+                        kernel_name_buf[blen] = basename_buf[blen];
+                        blen++;
+                    }
+                    kernel_name_buf[blen] = '\0';
+                    kernel_req.name_len = blen;
+                } else {
+                    // Fallback: simple method - just strip leading /
+                    kernel_req.parent_inode = 2;
+                    int new_len = 0;
+                    for (int i = 1; i < kernel_req.name_len; i++) {
+                        kernel_name_buf[new_len++] = kernel_name_buf[i];
+                    }
+                    kernel_name_buf[new_len] = '\0';
+                    kernel_req.name_len = new_len;
                 }
-                kernel_req.name_len = new_len;
             }
             
             // Allocate kernel buffer for read data
