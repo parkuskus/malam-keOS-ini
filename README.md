@@ -12,11 +12,13 @@ https://github.com/user-attachments/assets/a577bb2d-29a8-4d79-a2cd-5dbe8200336f
 
 | Nama                           | NIM      |
 | ------------------------------ | -------- |
-| Muhammad Aufar Rizqy Kusuma    | 13524061 |
+| Muhammad Aufar Rizqi Kusuma    | 13524061 |
 | Bryan Pratama Putra Hendra     | 13524067 |
 | Athilla Zaidan Zidna Fann      | 13524068 |
 | Philipp Hamara                 | 13524101 |
 
+# Description
+**Malam KeOS ini** adalah sistem operasi 32-bit x86 yang dibangun dari *from scratch*. OS ini menampilkan shell interaktif dengan berbagai command Unix-like, filesystem EXT2 custom, multitasking dengan round-robin scheduler, serta tampilan grafis VGA dengan wallpaper anime aesthetic. Dilengkapi dengan video Bad-apple yang ditampilkan secara ascii.
 ```
 
 ├── .github/
