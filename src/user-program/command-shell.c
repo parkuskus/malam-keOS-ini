@@ -783,6 +783,46 @@ int builtin_cp(char **argv, int argc) {
     make_path(argv[1], src_path);
     make_path(argv[2], dst_path);
 
+    // Extract source filename from src_path
+    char src_filename[64];
+    int src_path_len = strlen_local(src_path);
+    int last_slash = -1;
+    for (int i = 0; i < src_path_len; i++) {
+        if (src_path[i] == '/') last_slash = i;
+    }
+    int fn_idx = 0;
+    for (int i = last_slash + 1; i < src_path_len && fn_idx < 63; i++) {
+        src_filename[fn_idx++] = src_path[i];
+    }
+    src_filename[fn_idx] = '\0';
+
+    // Check if destination is a directory
+    static char check_name_buf[256];
+    int dst_len = strlen_local(dst_path);
+    for (int i = 0; i < dst_len && i < 255; i++)
+        check_name_buf[i] = dst_path[i];
+    check_name_buf[dst_len] = '\0';
+
+    struct Ext2DirEntry check_entries[8];
+    struct EXT2DriverRequest check_req = {
+        .name = check_name_buf,
+        .name_len = dst_len,
+        .buffer_size = sizeof(check_entries),
+        .buf = (uint8_t*)check_entries,
+    };
+    
+    int8_t check_res = syscall_readdir(&check_req);
+    if (check_res == 0) {
+        // Destination is a directory, append source filename
+        if (dst_path[dst_len - 1] != '/') {
+            dst_path[dst_len++] = '/';
+        }
+        for (int i = 0; src_filename[i] && dst_len < MAX_PATH_LEN - 1; i++) {
+            dst_path[dst_len++] = src_filename[i];
+        }
+        dst_path[dst_len] = '\0';
+    }
+
     // Allocate name buffer for source
     static char src_name_buf[256];
     int src_len = strlen_local(src_path);
@@ -804,7 +844,7 @@ int builtin_cp(char **argv, int argc) {
 
     // Allocate name buffer for destination
     static char dst_name_buf[256];
-    int dst_len = strlen_local(dst_path);
+    dst_len = strlen_local(dst_path);
     for (int i = 0; i < dst_len && i < 255; i++)
         dst_name_buf[i] = dst_path[i];
 
@@ -1108,21 +1148,21 @@ int builtin_grep(char **argv, int argc) {
         return -1;
     }
 
-    // Split by space or newline and search each token
-    uint32_t token_start = 0;
-    bool in_token = false;
+    // Process line by line and print lines containing pattern
+    uint32_t line_start = 0;
     
     for (uint32_t i = 0; i <= input_size; i++) {
         char c = (i < input_size) ? input_data[i] : '\0';
         
-        if (c == ' ' || c == '\n' || c == '\t' || c == '\0') {
-            // End of token
-            if (in_token) {
-                uint32_t token_len = i - token_start;
-                
-                // Check if pattern is in this token
-                bool found = false;
-                for (uint32_t j = token_start; j <= i - pattern_len && j < input_size; j++) {
+        // End of line or end of input
+        if (c == '\n' || c == '\0') {
+            uint32_t line_end = i;
+            uint32_t line_len = line_end - line_start;
+            
+            // Check if pattern is in this line
+            bool found = false;
+            if (line_len >= (uint32_t)pattern_len) {
+                for (uint32_t j = line_start; j <= line_end - pattern_len; j++) {
                     bool match = true;
                     for (int k = 0; k < pattern_len; k++) {
                         if (input_data[j + k] != pattern[k]) {
@@ -1135,23 +1175,18 @@ int builtin_grep(char **argv, int argc) {
                         break;
                     }
                 }
-                
-                // Print token if pattern found
-                if (found) {
-                    for (uint32_t j = token_start; j < i; j++) {
-                        syscall_putchar(input_data[j], 0x0F);
-                    }
-                    println("");
+            }
+            
+            // Print entire line if pattern found
+            if (found && line_len > 0) {
+                for (uint32_t j = line_start; j < line_end; j++) {
+                    syscall_putchar(input_data[j], 0x0F);
                 }
-                
-                in_token = false;
+                println("");
             }
-        } else {
-            // Start of new token
-            if (!in_token) {
-                token_start = i;
-                in_token = true;
-            }
+            
+            // Move to next line
+            line_start = i + 1;
         }
     }
 
