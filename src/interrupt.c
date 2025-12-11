@@ -693,7 +693,7 @@ static void syscall(struct InterruptFrame *frame) {
             );
             break; }
         
-        case 20: { /* play_bad_apple: switch to text mode, play video, restore graphics */
+        case 25: { /* play_bad_apple: switch to text mode, play video, restore graphics */
             // Import video player function (block mode - works without font)
             extern void play_ascii_video_blocks(void);
             
