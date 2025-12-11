@@ -13,7 +13,8 @@ Tugas Besar IF2130 - Sistem Operasi 2025/2026,
 | Athilla Zaidan Zidna Fann      | 13524078 |
 | Philipp Hamara                 | 13524101 |
 
-/
+```
+
 ├── .github/
 │   └── .keep
 │
@@ -96,6 +97,8 @@ Tugas Besar IF2130 - Sistem Operasi 2025/2026,
 ├── README.md
 ├── mascot.jpg
 └── storage.bin
+
+```
 
 # Requirements
 
