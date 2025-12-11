@@ -1,11 +1,13 @@
-![mascot](mascot.gif)
+# Malam KeOS ini
+Tugas Besar IF2130 - Sistem Operasi 2025/2026
+
+<p align="center">
+  <img src="mascot.gif" alt="mascot" width="300"/>
+</p>
 
 <img width="1918" height="1079" alt="image" src="https://github.com/user-attachments/assets/ed589ec9-c9af-46e2-9099-adc2616995e0" />
 
 https://github.com/user-attachments/assets/a577bb2d-29a8-4d79-a2cd-5dbe8200336f
-
-# Malam KeOS ini
-Tugas Besar IF2130 - Sistem Operasi 2025/2026,
 
 
 # Authors
@@ -150,4 +152,141 @@ make hantam
 ```
 
 # Fitur-fitur yang ada
+
+## 🖥️ Sistem Operasi
+
+| Fitur | Deskripsi |
+|-------|-----------|
+| **32-bit Protected Mode** | Berjalan dalam mode protected x86 |
+| **Paging** | Virtual memory dengan page directory |
+| **Multitasking** | Round-robin scheduler dengan context switching |
+| **EXT2 Filesystem** | Custom filesystem dengan support direktori nested |
+| **Graphics Mode** | VGA 320x200 dengan 256 warna dan wallpaper |
+| **Text Mode** | VGA 80x25 text mode dengan scrolling |
+
+## 🐚 Shell Commands
+
+### Navigasi & File Management
+
+| Command | Syntax | Deskripsi |
+|---------|--------|-----------|
+| `cd` | `cd <dir>` | Pindah direktori (support `..` untuk naik) |
+| `ls` | `ls` | List isi direktori saat ini |
+| `pwd` | `pwd` | Print working directory |
+| `mkdir` | `mkdir <name>` | Buat folder baru |
+| `rm` | `rm <name>` | Hapus file atau folder kosong |
+| `cat` | `cat <file>` | Tampilkan isi file sebagai text |
+| `cp` | `cp <src> <dst>` | Copy file (support copy ke folder) |
+| `mv` | `mv <src> <dst>` | Pindah/rename file atau folder |
+
+### Pencarian
+
+| Command | Syntax | Deskripsi |
+|---------|--------|-----------|
+| `find` | `find <name>` | Cari file/folder dari root secara rekursif |
+| `find` | `find <path> <name>` | Cari dari path tertentu |
+| `grep` | `grep <pattern> <file>` | Cari pattern dalam file, print per line |
+
+### Utilitas
+
+| Command | Syntax | Deskripsi |
+|---------|--------|-----------|
+| `clear` | `clear` | Bersihkan layar |
+| `echo` | `echo <text>` | Print text ke layar |
+| `help` | `help` | Tampilkan bantuan |
+| `whoami` | `whoami` | Tampilkan user saat ini |
+| `exit` | `exit [code]` | Keluar dari shell |
+
+### Program Execution
+
+| Command | Syntax | Deskripsi |
+|---------|--------|-----------|
+| `exec` | `exec <program>` | Jalankan program (clock, music-player, dll) |
+| `ps` | `ps` | List proses yang berjalan |
+| `kill` | `kill <pid>` | Terminate proses berdasarkan PID |
+
+## 🎵 User Programs
+
+### Clock
+```bash
+exec clock
+```
+Menampilkan jam digital real-time di pojok kanan atas layar.
+
+### Music Player
+```bash
+exec music-player
+```
+Memutar musik melalui PC speaker. Kontrol:
+- Pilih sesuai dengan yang ada di daftar musik untuk memilih musik untuk di play
+- Tekan **q** untuk quit
+
+### Snake Game
+```bash
+exec snake
+```
+Game snake klasik dengan kontrol arrow keys.
+
+## 🎨 Tampilan
+
+OS ini menggunakan **VGA Graphics Mode** dengan fitur:
+- Resolusi 320x200 pixels
+- 256 warna palette
+- Custom anime wallpaper background
+- Transparent terminal overlay
+- Blinking cursor
+- Real-time clock display
+
+## 📁 Filesystem
+
+### Spesifikasi EXT2
+- Block size: 512 bytes
+- Max filename: 32 characters
+- Max entries per directory: 96 (12 direct blocks × 8 entries)
+- Support nested directories
+- Support file dan folder operations
+
+### Path Resolution
+- **Absolute path**: `/folder/subfolder/file.txt`
+- **Relative path**: `folder/file.txt`
+- **Parent directory**: `..`
+- **Current directory**: `.`
+
+## 🔧 Build Commands
+
+| Command | Deskripsi |
+|---------|-----------|
+| `make ulang` | Clean, format disk, build, dan run |
+| `make hantam` | Build dan run tanpa format disk |
+| `make clean` | Hapus file build |
+
+## 📝 Catatan Teknis
+
+### Memory Layout
+- Kernel space: 0x00100000 - 0x003FFFFF
+- User space: 0x00400000+
+- VGA memory: 0xC00A0000 (graphics), 0xC00B8000 (text)
+
+### Interrupt Handlers
+- IRQ0: Timer (scheduler tick)
+- IRQ1: Keyboard input
+- INT 0x30: System calls
+
+### System Calls
+| Number | Function |
+|--------|----------|
+| 0 | read (file) |
+| 1 | readdir |
+| 2 | write (file/mkdir) |
+| 3 | delete |
+| 5 | putchar |
+| 6 | puts |
+| 7 | activate keyboard |
+| 8 | clear screen |
+| 9 | read CMOS time |
+
+---
+
+*Pesan terakhir dariku*
+*Semoga kita semua lebih disayang oleh tuhan setelah mengerjakan tubes 3 bulan ini*
 
