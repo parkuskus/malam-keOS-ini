@@ -867,77 +867,6 @@ int builtin_echo(char **argv, int argc) {
     return 0;
 }
 
-int builtin_write(char **argv, int argc) {
-    if (argc < 3) {
-        println_color("Usage: write <path> <text>", 0x0E);
-        return -1;
-    }
-
-    char path[MAX_PATH_LEN];
-    make_path(argv[1], path);
-
-    // If user didn't supply an extension, append ".txt" for convenience.
-    int path_len = strlen_local(path);
-    bool has_ext = false;
-    for (int i = path_len - 1; i >= 0; i--) {
-        if (path[i] == '/') break; // stop at directory boundary
-        if (path[i] == '.') { has_ext = true; break; }
-    }
-
-    static char path_with_ext[MAX_PATH_LEN];
-    if (!has_ext) {
-        // Append .txt if space allows
-        int add = 4; // ".txt"
-        if (path_len + add < (int)sizeof(path_with_ext)) {
-            for (int i = 0; i < path_len; i++) path_with_ext[i] = path[i];
-            path_with_ext[path_len++] = '.';
-            path_with_ext[path_len++] = 't';
-            path_with_ext[path_len++] = 'x';
-            path_with_ext[path_len++] = 't';
-            path_with_ext[path_len] = '\0';
-        } else {
-            // fallback to original path if not enough space
-            for (int i = 0; i < path_len && i < (int)sizeof(path_with_ext) - 1; i++) path_with_ext[i] = path[i];
-            path_with_ext[path_len < (int)sizeof(path_with_ext) ? path_len : (int)sizeof(path_with_ext)-1] = '\0';
-        }
-    } else {
-        for (int i = 0; i < path_len && i < (int)sizeof(path_with_ext) - 1; i++) path_with_ext[i] = path[i];
-        path_with_ext[path_len < (int)sizeof(path_with_ext) ? path_len : (int)sizeof(path_with_ext)-1] = '\0';
-    }
-
-    static char name_buf[256];
-    int name_len = strlen_local(path_with_ext);
-    if (name_len > 255) name_len = 255;
-    for (int i = 0; i < name_len; i++) name_buf[i] = path_with_ext[i];
-
-    // Build content from argv[2..]
-    static uint8_t content_buf[4096];
-    int pos = 0;
-    for (int i = 2; i < argc; i++) {
-        int j = 0;
-        while (argv[i][j] && pos < (int)sizeof(content_buf)) {
-            content_buf[pos++] = argv[i][j++];
-        }
-        if (i < argc - 1 && pos < (int)sizeof(content_buf)) {
-            content_buf[pos++] = ' ';
-        }
-    }
-
-    struct EXT2DriverRequest req = {
-        .parent_inode = 0,
-        .name = name_buf,
-        .name_len = name_len,
-        .is_directory = false,
-        .buf = content_buf,
-        .buffer_size = pos,
-    };
-
-    int8_t res = syscall_writefile(&req);
-    if (res == 0) return 0;
-    println("write: failed to write file");
-    return -1;
-}
-
 int builtin_cp(char **argv, int argc) {
     if (argc < 3) {
         println_color("Usage: cp <source> <dest>", 0x0E);
@@ -1751,7 +1680,6 @@ int run_command(char **argv, int argc) {
     if (strcmp_local(argv[0], "mkdir") == 0) return builtin_mkdir(argv, argc);
     if (strcmp_local(argv[0], "rm") == 0) return builtin_rm(argv, argc);
     if (strcmp_local(argv[0], "touch") == 0) return builtin_touch(argv, argc);
-    if (strcmp_local(argv[0], "write") == 0) return builtin_write(argv, argc);
     if (strcmp_local(argv[0], "exit") == 0) return builtin_exit(argv, argc);
     if (strcmp_local(argv[0], "quit") == 0) return builtin_exit(argv, argc);
     if (strcmp_local(argv[0], "exec") == 0) return builtin_exec(argv, argc);
