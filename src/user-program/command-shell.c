@@ -274,7 +274,7 @@ int read_line(char *buf, int maxlen) {
             
             // If this is the first word, try to autocomplete command
             if (word_start == 0) {
-                const char *commands[] = {"ls", "cd", "cat", "mkdir", "rm", "cp", "mv", "exec", "ps", "kill", "clear", "find", "grep", "echo", "pwd", "exit", "quit", "clock", "meow", "dog", "bear", "bunny", "fish", "heart", "penguin", "buddha", NULL};
+                const char *commands[] = {"ls", "cd", "cat", "mkdir", "rm", "touch", "cp", "mv", "exec", "ps", "kill", "clear", "find", "grep", "echo", "pwd", "exit", "quit", "clock", "meow", "dog", "bear", "bunny", "fish", "heart", "penguin", "buddha", "slowcat", NULL};
                 const char *match = NULL;
                 int match_count = 0;
                 
@@ -1146,8 +1146,10 @@ int builtin_exec(char **argv, int argc) {
     }
 
     // Check if this should run in foreground (interactive programs)
-    bool is_foreground = (strcmp_local(argv[1], "game") == 0 || 
-                          strcmp_local(argv[1], "music-player") == 0);
+    bool is_foreground = true;
+    if (strcmp_local(argv[1], "clock") == 0) {
+        is_foreground = false;
+    }
 
     if (is_foreground) {
         // Wait for process to exit
@@ -1246,6 +1248,49 @@ int builtin_kill(char **argv, int argc) {
     if (res == 0) println("kill: success");
     else println("kill: failed");
     return (res == 0) ? 0 : -1;
+}
+
+int builtin_touch(char **argv, int argc) {
+    if (argc < 2) {
+        println_color("Usage: touch <path>", 0x0E);
+        return -1;
+    }
+
+    char path[MAX_PATH_LEN];
+    make_path(argv[1], path);
+
+    static char name_buf[256];
+    int len = strlen_local(path);
+    if (len > 255) len = 255;
+    for (int i = 0; i < len; i++) name_buf[i] = path[i];
+
+    struct EXT2DriverRequest req = {
+        .parent_inode = 0, // let kernel resolve path
+        .name = name_buf,
+        .name_len = len,
+        .is_directory = false,
+        .buf = (uint8_t*)0,
+        .buffer_size = 0, // create empty file
+    };
+
+    int8_t res = syscall_writefile(&req);
+    if (res == 0) return 0;
+
+    // If write failed, check if file already exists (readable)
+    struct EXT2DriverRequest check_req = {
+        .name = name_buf,
+        .name_len = len,
+        .buf = shared_buffer,
+        .buffer_size = 1,
+    };
+    int8_t r2 = syscall_read(&check_req);
+    if (r2 == 0) {
+        // File exists (touch should succeed)
+        return 0;
+    }
+
+    println("touch: failed to create file");
+    return -1;
 }
 
 // Execute a shell script (.sh file)
@@ -1384,6 +1429,7 @@ int run_command(char **argv, int argc) {
     if (strcmp_local(argv[0], "cat") == 0) return builtin_cat(argv, argc);
     if (strcmp_local(argv[0], "mkdir") == 0) return builtin_mkdir(argv, argc);
     if (strcmp_local(argv[0], "rm") == 0) return builtin_rm(argv, argc);
+    if (strcmp_local(argv[0], "touch") == 0) return builtin_touch(argv, argc);
     if (strcmp_local(argv[0], "exit") == 0) return builtin_exit(argv, argc);
     if (strcmp_local(argv[0], "quit") == 0) return builtin_exit(argv, argc);
     if (strcmp_local(argv[0], "exec") == 0) return builtin_exec(argv, argc);
@@ -1401,6 +1447,68 @@ int run_command(char **argv, int argc) {
         exec_argv[0] = "exec";
         exec_argv[1] = argv[0];
         return builtin_exec(exec_argv, 2);
+    }
+
+     if (strcmp_local(argv[0], "slowcat") == 0) {
+        // Slow-cat: read file and print with small delays (like `cat` but slow)
+        if (argc < 2) {
+            println_color("Usage: slowcat <file>", 0x0E);
+            return -1;
+        }
+
+        char path[MAX_PATH_LEN];
+        make_path(argv[1], path);
+
+        static char name_buf[256];
+        int len = strlen_local(path);
+        if (len > 255) len = 255;
+        for (int i = 0; i < len; i++) name_buf[i] = path[i];
+
+        struct EXT2DriverRequest req = {
+            .name = name_buf,
+            .name_len = len,
+            .buf = shared_buffer,
+            .buffer_size = sizeof(shared_buffer),
+        };
+
+        int8_t res = syscall_read(&req);
+        if (res == 0) {
+            // Print the buffer slowly, character-by-character, with a busy-wait delay
+            // Default delay is large to make slowcat visibly slow; user can override with argv[2]
+            long delay_iters = 10000000; // slower default
+            if (argc >= 3) {
+                // parse numeric override (simple positive integer parser)
+                long val = 0;
+                const char *p = argv[2];
+                if (p && p[0] != '\0') {
+                    while (*p >= '0' && *p <= '9') {
+                        val = val * 10 + (*p - '0');
+                        p++;
+                    }
+                    if (val > 0) delay_iters = val;
+                }
+            }
+
+            int print_len = 0;
+            while (print_len < (int)req.buffer_size && shared_buffer[print_len] != 0) print_len++;
+            if (print_len == 0) return 0;
+
+            for (int i = 0; i < print_len; i++) {
+                syscall_putchar(shared_buffer[i], 0x0F);
+                for (volatile long j = 0; j < delay_iters; j++) { }
+            }
+            syscall_putchar('\n', 0x0F);
+            return 0;
+        } else if (res == 3) {
+            println("slowcat: file not found");
+            return -1;
+        } else if (res == 1) {
+            println("slowcat: target is a directory");
+            return -1;
+        } else {
+            println("slowcat: cannot read file");
+            return -1;
+        }
     }
     
     if (strcmp_local(argv[0], "bad-apple") == 0) {
